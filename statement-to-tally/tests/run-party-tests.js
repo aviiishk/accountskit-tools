@@ -1,17 +1,9 @@
-// node tests/run-party-tests.js [statement.html]
-// Tests party extraction, header detection, dates and amounts in the statement reader.
-// The engine is taken from the HTML file's <script> block, so the tests run the same code the page runs.
+// node tests/run-party-tests.js
+// Tests party extraction, header detection, dates and amounts with the core modules in js/core.
 const fs = require('fs');
 const path = require('path');
-
-const htmlPath = process.argv[2] || path.join(__dirname, '..', 'statement-to-tally (2).html');
-const html = fs.readFileSync(htmlPath, 'utf8');
-const start = html.indexOf('<script>/* Statement parsing and Tally XML building.');
-if (start < 0) throw new Error('Engine script block not found in ' + htmlPath);
-const src = html.slice(start + '<script>'.length, html.indexOf('</script>', start));
-const mod = { exports: {} };
-new Function('module', 'exports', src)(mod, mod.exports);
-const C = mod.exports;
+const core = f => require(path.join(__dirname, '..', 'js', 'core', f));
+const C = Object.assign({}, core('normalise.js'), core('reader.js'), core('table-reader.js'), core('party.js'));
 
 let failed = 0;
 const line = (...cols) => console.log(cols.join(' | '));

@@ -5,3 +5,8 @@ node_modules/
 .DS_Store
 Thumbs.db
 statement-to-tally/tests/run-pdf-checks.js
+# Test data derived from the real statements
+statement-to-tally/tests/golden/
+statement-to-tally/tests/real-expectations.json
+statement-to-tally/tests/out/
+statement-to-tally/tests/synthetic/
