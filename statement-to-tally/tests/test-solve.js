@@ -198,5 +198,48 @@ module.exports = async function run() {
     const d = S.read([page(lines)], { dateOrder: 'mdy' });
     t.ok('…told "month first": silent', d.accept === 'silent' && d.rows[0].date === '2026-01-02');
   }
+
+  t.section('Stage G: page totals, the grand total, the opening row');
+  {
+    // two pages of three rows; a page total under each; the grand total at the end
+    const H = [[40, 'Date'], [110, 'Narration'], [330, 'Debit'], [400, 'Credit'], [470, 'Balance']];
+    const mk = (wrong) => {
+      let bal = 5000, day = 10, all = { dr: 0, cr: 0 };
+      const pages = [];
+      for (let p = 0; p < 2; p++) {
+        const lines = [H], tot = { dr: 0, cr: 0 };
+        for (let i = 0; i < 3; i++) {
+          const dr = (i + p) % 2 ? 0 : 100 + 10 * i, cr = dr ? 0 : 250 + p;
+          bal = N.round(bal - dr + cr); tot.dr += dr; tot.cr += cr;
+          lines.push([[40, `${day++}/05/2026`], [110, `UPI/PERSON ${p}${i}`], ...(dr ? [[330, m(dr)]] : []), ...(cr ? [[400, m(cr)]] : []), [470, m(bal)]]);
+        }
+        all.dr += tot.dr; all.cr += tot.cr;
+        lines.push([[110, 'Page Total'], [330, m(wrong && p === 1 ? tot.dr + 7 : tot.dr)], [400, m(tot.cr)]]);
+        if (p === 1) lines.push([[110, 'Grand Total'], [330, m(all.dr)], [400, m(all.cr)]]);
+        pages.push(page(lines));
+      }
+      return pages;
+    };
+    const r = S.read(mk(false));
+    t.ok('page totals and the grand total are verified, no rows', r.rows.length === 6 && r.checks && r.checks.subtotals === 2 && r.checks.grand === true && r.accept === 'silent', `${r.rows.length} rows ${JSON.stringify(r.checks)} ${r.accept}`);
+    const w = S.read(mk(true));
+    t.ok('a page total that does not add up flags the rows it closes', w.issues.some(x => x.kind === 'subtotal' && x.rows === 3) && w.accept !== 'silent', JSON.stringify(w.issues));
+  }
+  {
+    // the first dated row has only a balance: it is the opening balance, not a voucher
+    const lines = [[[40, 'Date'], [110, 'Narration'], [330, 'Debit'], [400, 'Credit'], [470, 'Balance']], [[40, '01/05/2026'], [470, m(1000)]]];
+    let bal = 1000;
+    [[100, 0], [0, 40], [25, 0]].forEach(([dr, cr], i) => { bal = N.round(bal - dr + cr); lines.push([[40, `${String(2 + i).padStart(2, '0')}/05/2026`], [110, 'NEFT/ACME'], ...(dr ? [[330, m(dr)]] : []), ...(cr ? [[400, m(cr)]] : []), [470, m(bal)]]); });
+    const r = S.read([page(lines)]);
+    t.ok('a balance-only first dated row is the opening balance', r.rows.length === 3 && r.opening === 1000 && r.accept === 'silent', `${r.rows.length} rows, opening ${r.opening}, ${r.accept}`);
+  }
+  {
+    // one unsigned amount column; the balance carries Cr/Dr and so does the transaction's sign
+    const lines = [[[40, 'Date'], [110, 'Narration'], [380, 'Amount'], [470, 'Balance']], [[110, 'Opening Balance'], [470, m(1000) + ' Cr']]];
+    let bal = 1000;
+    [-300, 120, -900, 50].forEach((a, i) => { bal = N.round(bal + a); lines.push([[40, `${10 + i}/05/2026`], [110, 'UPI/TEST PERSON'], [380, m(Math.abs(a))], [470, m(Math.abs(bal)) + (bal < 0 ? ' Dr' : ' Cr')]]); });
+    const r = S.read([page(lines)]);
+    t.eq('balances with Cr/Dr: an overdraft crosses zero, the amounts take the balance\'s direction', r.rows.map(x => [x.debit, x.credit, x.balance]), [[300, 0, 700], [0, 120, 820], [900, 0, -80], [0, 50, -30]]);
+  }
 };
 if (require.main === module) module.exports().then(() => t.done());

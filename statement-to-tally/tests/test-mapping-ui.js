@@ -179,6 +179,38 @@ module.exports = async function run() {
     t.ok('"Adjust reading" on it: green, every row matches', /^(\d+) of \1 rows match/.test((await badge(page)).text), (await badge(page)).text);
     await page.click('#mapCancel');
     await page.waitForFunction(() => document.getElementById('mapping').hidden);
+
+    // ---- a fragmented monospace text report: the preview draws each token at its PDF width ----
+    // (fuzz seed 64: Courier, one glyph per text item, drawn out of order, dashed rules; made by tests/fuzz/gen.py)
+    const fz = path.join(ROOT, 'tests', 'out', 'ui-frag');
+    let made = false;
+    try {
+      require('child_process').execFileSync(process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3'), [path.join(ROOT, 'tests', 'fuzz', 'gen.py'), fz, '64', '65'], { stdio: 'pipe' });
+      made = fs.existsSync(path.join(fz, 'fz-64.pdf'));
+    } catch (e) { }
+    if (!made) t.skip('fragmented monospace preview', 'could not generate (python + reportlab needed)');
+    else {
+      await page.click('#back');
+      await (await page.$('#file')).uploadFile(path.join(fz, 'fz-64.pdf'));
+      await page.waitForSelector('#review.show', { timeout: 30000 });
+      await page.click('#adjust');
+      await page.waitForSelector(visible('#mapping'));
+      await page.waitForSelector('#mapLines .ml span');
+      t.ok('fragmented monospace PDF: the preview uses the monospace font', await page.$eval('#mapLines', e => e.classList.contains('mono')));
+      // the drawn ink of every token, by line: no two overlap (the browser font would run pieces into each other)
+      const clash = await page.$$eval('#mapLines .ml', ls => {
+        const out = [];
+        for (const l of ls) {
+          const boxes = [...l.querySelectorAll('text')].map(x => { const r = x.getBoundingClientRect(); return { a: r.left, b: r.right, s: x.textContent }; }).sort((p, q) => p.a - q.a);
+          for (let i = 1; i < boxes.length; i++) if (boxes[i].a < boxes[i - 1].b - 0.5) out.push(boxes[i - 1].s + ' | ' + boxes[i].s);
+        }
+        return out;
+      });
+      t.eq('fragmented monospace PDF: no two drawn tokens overlap in the preview', clash.slice(0, 5), []);
+      await page.screenshot({ path: path.join(SHOTS, 'mapping-fragmented-mono.png'), fullPage: true });
+      await page.click('#mapCancel');
+      await page.waitForFunction(() => document.getElementById('mapping').hidden);
+    }
     t.eq('no console errors', errors.filter(e => !/favicon/.test(e)), []);
   } catch (e) {
     t.ok('mapping UI flow completes', false, e.message);

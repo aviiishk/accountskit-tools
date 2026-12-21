@@ -303,7 +303,8 @@ body.mapping-open #drop,body.mapping-open #banks,body.mapping-open #review{displ
 .map-cols .mc{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--slate);width:130px}
 .map-cols .mc span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600;color:var(--navy)}
 .map-lines{margin-top:8px;border:1px solid var(--line);border-radius:10px;overflow:auto;max-height:560px;background:var(--card)}
-.map-lines.pdf .canvas{position:relative;font:11px/18px var(--mono);padding-bottom:4px}
+.map-lines.pdf .canvas{position:relative;font:11px/18px "Inter",system-ui,sans-serif;padding-bottom:4px}
+.map-lines.pdf.mono .canvas{font:11px/18px var(--mono)}
 .map-lines .band{position:absolute;top:0;bottom:0;background:var(--blue-50);border-left:1px solid var(--blue-line);border-right:1px solid var(--blue-line);pointer-events:none}
 .map-lines .band.t-ignore,.map-lines .band.t-other{background:transparent;border-color:var(--line)}
 .map-lines .band .chip,.map-lines.sheet .chip{position:sticky;top:0;display:inline-block;margin:4px 0 0 2px;padding:0 8px;border-radius:999px;background:var(--blue);color:#fff;font:600 11px/18px "Inter",system-ui,sans-serif;white-space:nowrap}
@@ -314,7 +315,9 @@ body.mapping-open #drop,body.mapping-open #banks,body.mapping-open #review{displ
 .map-lines .bound:hover::after,.map-lines .bound.on::after,.map-lines .bound:focus-visible::after{width:3px;left:4px}
 .map-lines .bound:focus-visible{outline:none;box-shadow:var(--ring)}
 .map-lines.pdf .ml{position:relative;height:18px;cursor:pointer;white-space:pre;color:var(--navy)}
-.map-lines.pdf .ml span{position:absolute;top:0}
+.map-lines.pdf .ml span{position:absolute;top:0;height:18px;overflow:visible}
+.map-lines.pdf .ml svg{display:block;overflow:visible}
+.map-lines.pdf .ml text{fill:currentColor;font:inherit}
 .map-lines .ml:hover{background:rgba(37,99,235,.08)}
 .map-lines .ml:focus-visible{outline:none;box-shadow:inset var(--ring)}
 .map-lines .ml.hdr{background:var(--amber-50);font-weight:700;box-shadow:inset 3px 0 0 var(--amber)}

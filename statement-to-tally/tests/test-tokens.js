@@ -65,6 +65,51 @@ module.exports = async function run() {
   t.eq('cells: a Date is a date', cells.find(x => x.row === 1 && x.col === 0).k, 'date');
   t.ok('cells: a 5-digit serial is flagged', cells.find(x => x.row === 2 && x.col === 0).serial === true);
 
+  t.section('Stage A: word rebuild by pitch');
+  {
+    // one item per glyph, each `w` wide, `gap` apart (a proportional font: widths vary a little)
+    const glyphs = (s, x, y, { w = 4.4, gap = 0, vary = true } = {}) => [...s].map((c, i) => {
+      const cw = vary ? w * (0.8 + 0.4 * ((c.charCodeAt(0) * 7) % 10) / 10) : w;
+      const it = { x0: x, x1: x + cw, y, h: 8, str: c }; x += cw + gap; return it;
+    }).filter(it => it.str !== ' ');
+    const at = (s, x, o) => glyphs(s, x, 700, o);
+    const words = items => K.fromItems(items, 1).map(x => x.text);
+    t.eq('touching glyphs (gap ≤ 0.25 pitch) make one word', words(at('UPI/RAMESH', 40)), ['UPI/RAMESH']);
+    t.eq('a gap of about a space keeps two tokens (the columns decide)', words([...at('TO', 40), ...at('TRANSFER', 40 + 2 * 4.4 + 4.4)]), ['TO', 'TRANSFER']);
+    t.eq('a gap of three pitches is a cell boundary', words([...at('01-04-26', 40), ...at('UPI/A', 40 + 8 * 4.4 + 13)]), ['01-04-26', 'UPI/A']);
+    // out of reading order: the same glyphs shuffled
+    const sh = at('NEFT/ACME', 40); const order = [3, 0, 7, 1, 5, 8, 2, 6, 4];
+    t.eq('glyphs drawn out of order are put back in x order', words(order.map(i => sh[i])), ['NEFT/ACME']);
+    // overprint (bold by drawing twice)
+    const once = at('CASH', 40);
+    t.eq('a glyph drawn twice counts once', words([...once, ...once.map(g => Object.assign({}, g, { x0: g.x0 + 0.3, x1: g.x1 + 0.3 }))]), ['CASH']);
+    t.eq('a word drawn again over a longer run counts once', words([{ x0: 40, x1: 40 + 14 * 4.4, y: 700, h: 8, str: 'TO TRANSFER-AB' }, { x0: 40, x1: 40 + 2 * 4.4, y: 700, h: 8, str: 'TO' }]), ['TO TRANSFER-AB']);
+    t.eq('thresholds: touching ≤ 0.25 pitch, a space ≤ 1.6 pitch', [K.TOUCH, K.SPACE], [0.25, 1.6]);
+  }
+
+  t.section('Stage A: monospace text reports');
+  {
+    const P = 6; // Courier at 10 pt: 6 pt per character
+    const mono = (s, col, row) => ({ x0: 30 + col * P, x1: 30 + (col + s.length) * P, y: 700 - row * 12, h: 10, str: s });
+    const rows = ['01-04-26 UPI/ACME TRADERS 500.00 10,500.00', '02-04-26 NEFT/KIRAN MEHTA 1,250.00 9,250.00', '03-04-26 BY CASH 75.00 9,175.00'];
+    const items = [];
+    rows.forEach((s, r) => items.push(mono(s, 0, r)));
+    for (let r = 0; r < 20; r++) items.push(mono('PAGE' + r, 0, 5 + r));
+    const { pitch, mono: isMono } = K.pitchOf(K.fromItems(items, 1).map(x => Object.assign({}, x)));
+    t.ok('a page drawn in one fixed-width font is monospace, pitch = the character width', isMono && Math.abs(pitch - P) < 0.01, `${isMono} ${pitch}`);
+    const prop = Array.from({ length: 24 }, (_, i) => ({ text: 'W'.repeat(1 + (i % 5)), x0: 0, x1: (1 + (i % 5)) * (3 + (i % 4)), h: 10 }));
+    t.ok('varying widths per character are not', !K.pitchOf(prop).mono);
+    const toks = K.fromItems(items, 1).filter(x => x.y === 700);
+    t.eq('a monospace run is cut at single spaces next to a date or an amount', toks.map(x => x.text), ['01-04-26', 'UPI/ACME TRADERS', '500.00', '10,500.00']);
+    t.eq('…each token on its character column', toks.map(x => x.cc), [0, 9, 26, 33]);
+  }
+
+  t.section('Stage B: separators');
+  t.ok('a dashed rule is a separator', K.typeOf('------------------').sep === true && K.typeOf('==========').k === 'blank');
+  t.ok('80 % one repeated character is a separator', K.typeOf('---------+').sep === true);
+  t.ok('…less is not', !K.typeOf('ABCDEF--------').sep);
+  t.ok('a separator is blank: no evidence for any column', K.typeOf('*********').k === 'blank');
+
   t.section('Stage B: gluing on a line');
   const line = K.typeTokens(K.fromItems([{ x0: 10, x1: 20, y: 0, h: 8, str: '01' }, { x0: 22, x1: 38, y: 0, h: 8, str: 'Nov' }, { x0: 40, x1: 60, y: 0, h: 8, str: '2026' }, { x0: 200, x1: 240, y: 0, h: 8, str: '1,234.00' }, { x0: 242, x1: 252, y: 0, h: 8, str: 'Cr' }], 1));
   const glued = K.glueLine(line);

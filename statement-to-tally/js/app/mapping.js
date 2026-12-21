@@ -124,6 +124,12 @@ function renderColumns() {
     : `<p class="hint">No header row found. Click the line with the column names (Date, Narration, Balance…) in the statement below.<\/p>`;
 }
 
+// One token of a PDF line, squeezed (or stretched) to its width in the PDF, so that pieces of text drawn close
+// together never run into each other the way a browser font of another width would draw them.
+function tok(it) {
+  const w = Math.max(2, (it.x1 - it.x0) * SCALE);
+  return `<span style="left:${(it.x0 * SCALE).toFixed(1)}px;width:${w.toFixed(1)}px"><svg width="${w.toFixed(1)}" height="18"><text x="0" y="13" textLength="${w.toFixed(1)}" lengthAdjust="spacingAndGlyphs">${esc(it.str)}<\/text><\/svg><\/span>`;
+}
 function renderSource() {
   const box = $('mapLines');
   if (st.src.kind === 'pdf') {
@@ -132,8 +138,8 @@ function renderSource() {
     const bands = cols.map(c => `<div class="band t-${c.type}" style="left:${(c.x0 * SCALE).toFixed(1)}px;width:${Math.max(4, (c.x1 - c.x0) * SCALE).toFixed(1)}px"><span class="chip">${esc(typeName(c.type))}<\/span><\/div>`).join('');
     // the boundaries between columns, draggable
     const handles = boundsOf(cols).map((x, i) => `<div class="bound" data-b="${i}" role="slider" tabindex="0" aria-orientation="horizontal" aria-label="Boundary between column ${i + 1} and ${i + 2}" aria-valuemin="0" aria-valuemax="${Math.round(m.width)}" aria-valuenow="${Math.round(x)}" title="Drag to move; double-click to remove" style="left:${(x * SCALE).toFixed(1)}px"><\/div>`).join('');
-    const lines = m.lines.map((l, i) => `<div class="ml${i === m.headerIndex ? ' hdr' : ''}" data-i="${i}" role="button" tabindex="0" aria-pressed="${i === m.headerIndex}" aria-label="${esc((i === m.headerIndex ? 'Header row: ' : 'Mark as the header row: ') + l.text)}" title="${i === m.headerIndex ? 'Header row' : 'This is the header row'}">${l.items.map(it => `<span style="left:${(it.x0 * SCALE).toFixed(1)}px">${esc(it.str)}<\/span>`).join('')}<\/div>`).join('');
-    box.className = 'map-lines pdf';
+    const lines = m.lines.map((l, i) => `<div class="ml${i === m.headerIndex ? ' hdr' : ''}" data-i="${i}" role="button" tabindex="0" aria-pressed="${i === m.headerIndex}" aria-label="${esc((i === m.headerIndex ? 'Header row: ' : 'Mark as the header row: ') + l.text)}" title="${i === m.headerIndex ? 'Header row' : 'This is the header row'}">${l.items.map(tok).join('')}<\/div>`).join('');
+    box.className = 'map-lines pdf' + (m.mono ? ' mono' : '');
     box.innerHTML = `<div class="canvas" style="width:${w}px">${bands}${handles}<div class="chips-pad"><\/div>${lines}<\/div>`;
   } else {
     const m = st.model;

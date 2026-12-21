@@ -46,6 +46,13 @@
     return t ? t.num : null;
   }
   const sval = n => (n.sign < 0 ? -n.value : n.value);
+  // A Dr/Cr word printed one space after the balance may be the transaction's own Dr/Cr column (a text report
+  // whose columns are one space apart): the sign it gives, kept apart from the balance once that is decided.
+  const SFX = /\s(dr|cr)\.?$/i;
+  function balSign(l, c) {
+    const t = cell(l, c).find(x => x.k === 'amount' && (x.txnSign != null || SFX.test(x.text)));
+    return t ? (t.txnSign != null ? t.txnSign : t.num.sign) : 0;
+  }
   const textIn = (l, c) => norm(cell(l, c).map(t => t.text).join(' '));
 
   // ---------- Stage F: what each column can be ----------
@@ -93,11 +100,14 @@
         if (sc.mode === 'drcr') {
           const x = cell(l, sc.X).find(t => t.k === 'drcr');
           if (x) s = x.sign * a.value; else { s = a.value; u = true; }
+        } else if (sc.balTxn) {
+          const g = balSign(l, sc.bal);
+          if (g) s = g * a.value; else { s = a.value; u = true; }
         } else if (sc.mode === 'signed') s = sval(a);
         else { s = a.value; u = true; }
       }
       const b = sc.bal != null ? numIn(l, sc.bal) || nearBalance(lines, i, sc, hasAmt) : null;
-      pts.push({ s, u, b: b ? sval(b) : null });
+      pts.push({ s, u, b: b ? (sc.balTxn ? b.value : sval(b)) : null });
     }
     return pts;
   }
@@ -143,7 +153,7 @@
       const used = [['bal', 'balance'], ['D', 'debit'], ['C', 'credit'], ['A', 'amount'], ['X', 'drcr']].filter(([k]) => sc[k] != null);
       let agree = 0;
       for (const [k, role] of used) { const h = hint(sc[k]); if (h === role || (role === 'amount' && (h === 'debit' || h === 'credit'))) agree++; else if (h && MONEY.has(h)) agree -= 0.5; }
-      const cand = { sc, ...e, agree, fixedSign: sc.mode !== 'unsigned', unassigned: nums.length - used.filter(([k]) => k !== 'X').length };
+      const cand = { sc, ...e, agree, fixedSign: sc.mode !== 'unsigned' || !!sc.balTxn, unassigned: nums.length - used.filter(([k]) => k !== 'X').length };
       if (!best || better(cand, best)) best = cand;
     };
     const better = (a, b) => a.pass !== b.pass ? a.pass > b.pass
@@ -162,9 +172,14 @@
       for (const bal of nums) {
         const rest = nums.filter(x => x !== bal);
         for (const D of rest) for (const C of rest) if (D !== C) consider({ bal, mode: 'dc', D, C });
+        // (the balance's Dr/Cr word as the transaction's: only when most balances carry one, the amounts none,
+        // and there is no Dr/Cr column)
+        const withSfx = lines.filter(l => numIn(l, bal)).map(l => balSign(l, bal) !== 0);
+        const sfx = withSfx.length >= 3 && withSfx.filter(Boolean).length >= withSfx.length * 0.8 && !drcrs.length;
         for (const A of rest) {
           for (const X of drcrs) consider({ bal, mode: 'drcr', A, X });
           consider({ bal, mode: signedAny(A) ? 'signed' : 'unsigned', A });
+          if (sfx && !signedAny(A)) consider({ bal, mode: 'unsigned', A, balTxn: true });
         }
       }
     }
@@ -275,7 +290,8 @@
       // (or a balance printed half a line from the anchor next to it)
       const hugs = (l, o) => ctx.kinds && ctx.kinds.get(o) === 'anchor' && (ctx.kinds.get(l) === 'balanceOnly' || ctx.kinds.get(l) === 'datedBalance') && Math.abs(l.y - o.y) <= 1.5 * Math.max(l.h, o.h) && !l.furniture;
       for (let n = 0; n < 6 && a > 0 && (ok(ls[a - 1]) || hugs(ls[a - 1], ls[a])) && ls[a - 1].y - ls[a].y <= 2.6 * Math.max(ls[a].h, ls[a - 1].h); n++) a--;
-      for (let n = 0; n < 6 && b < ls.length - 1 && (ok(ls[b + 1]) || hugs(ls[b + 1], ls[b])) && ls[b].y - ls[b + 1].y <= 2.6 * Math.max(ls[b].h, ls[b + 1].h); n++) b++;
+      // (below the last row a little further: a label row's detail line sits two lines down)
+      for (let n = 0; n < 6 && b < ls.length - 1 && (ok(ls[b + 1]) || hugs(ls[b + 1], ls[b])) && ls[b].y - ls[b + 1].y <= 3.2 * Math.max(ls[b].h, ls[b + 1].h); n++) b++;
       out.push({ page: p.page, all: ls, lines: ls.slice(a, b + 1).filter(l => !l.furniture && !(ctx.header && ctx.header.lines.includes(l))) });
     }
     return out;
@@ -502,7 +518,8 @@
       let debit = d ? d.value : 0, credit = c ? c.value : 0, unsigned = false;
       if (R.amount != null && am) {
         const x = R.drcr != null ? one(ls, a, R.drcr, t => t.k === 'drcr')[0] : null;
-        const s = x ? x.t.sign : am.sign;
+        const bs = ctx.balTxn ? [a, ...ls.filter(o => o !== a)].map(l => balSign(l, R.balance)).find(Boolean) || 0 : 0;
+        const s = x ? x.t.sign : bs || am.sign;
         // signed figures: no minus is a deposit; otherwise an unsigned figure is decided by the balance
         if (s > 0 || (s === 0 && ctx.mode === 'signed')) credit = am.value; else if (s < 0) debit = am.value; else { debit = am.value; unsigned = true; }
       }
@@ -567,7 +584,9 @@
       if (!cand) { since.push(e.r); pageRows.push(e.r); all.push(e.r); continue; }
       const d = e.l ? numIn(e.l, R.debit) : null, c = e.l ? numIn(e.l, R.credit) : null;
       const dv = e.l ? (d ? d.value : null) : e.r.debit || null, cv = e.l ? (c ? c.value : null) : e.r.credit || null;
-      const fits = list => list.length > 0 && (dv != null || cv != null) && (dv == null || near(dv, sum(list, 'debit'))) && (cv == null || near(cv, sum(list, 'credit')));
+      const fits1 = list => list.length > 0 && (dv != null || cv != null) && (dv == null || near(dv, sum(list, 'debit'))) && (cv == null || near(cv, sum(list, 'credit')));
+      // (with or without the rows that have no date: such a row may be a stray line, "Page No: 3" read as 3)
+      const fits = list => fits1(list) || fits1(list.filter(r => !r._noDate));
       const labelled = TOTAL.test(line.text);
       if (fits(since) || fits(pageRows) || fits(all)) {
         const grand = !fits(since) && !fits(pageRows);
@@ -593,16 +612,12 @@
   // credit [#]". The row then owns the line its label echoes. Echoes counts the rows whose second line is
   // longer than the first and begins with its first word, or holds the whole first line; the reading with
   // clearly more echoes keeps label and detail together, whatever the line spacing suggests.
-  function echoes(rows) {
-    let n = 0;
-    for (const r of rows) {
-      const ps = r._pieces;
-      if (!ps || ps.length < 2) continue;
-      const a = ps[0].text, b = ps[1].text, w = (a.match(/^[A-Za-z]{3,}/) || [''])[0].toLowerCase();
-      if (b.length > a.length && ((w && b.toLowerCase().startsWith(w)) || (a.length >= 6 && b.includes(a)))) n++;
-    }
-    return n;
+  function echoed(ps) {
+    if (!ps || ps.length < 2) return false;
+    const a = ps[0].text, b = ps[1].text, lo = b.toLowerCase(), w = (a.match(/^[A-Za-z]{3,}/) || [''])[0].toLowerCase();
+    return b.length >= a.length && ((w && lo.startsWith(w)) || (a.length >= 2 && lo.startsWith(a.toLowerCase())) || (a.length >= 6 && b.includes(a)));
   }
+  const echoes = rows => rows.filter(r => echoed(r._pieces)).length;
   // (a third of the rows at least, and three more than the other reading)
   const moreEchoes = (a, b) => a.echo >= a.nrows * 0.3 && a.echo - b.echo >= 3;
   // How many rows' narrations look whole, bank-agnostic (see docs §G tie-break).
@@ -695,10 +710,18 @@
     return readModel(M, opts);
   }
   function readModel(M, opts = {}) {
+    // (a reading before this one may have taken the balances' Dr/Cr words as the transactions': undone)
+    for (const l of M.lines) for (const t of l.tokens) if (t.txnSign != null) { t.num = Object.assign({}, t.num, { sign: t.txnSign }); delete t.txnSign; }
     const S = T('F roles', () => solveRoles(M, opts.roles || {}));
     const R = {};
     for (const r of ROLES) R[r] = colOf(S.roles, r);
-    const ctx = { R, mode: S.scheme && S.scheme.mode, roles: S.roles, header: M.header, headerSig: M.header ? M.header.sig : null, dateOrder: M.dateOrder, order: S.fit && S.fit.order };
+    // the balance's Dr/Cr words are the transactions': the balance itself is unsigned
+    if (S.scheme && S.scheme.balTxn && R.balance != null) for (const l of M.lines) for (const t of cell(l, R.balance)) {
+      if (t.k !== 'amount' || !(t.txnSign != null || SFX.test(t.text))) continue;
+      if (t.txnSign == null) t.txnSign = t.num.sign;
+      t.num = Object.assign({}, t.num, { sign: 0 });
+    }
+    const ctx = { R, mode: S.scheme && S.scheme.mode, balTxn: !!(S.scheme && S.scheme.balTxn), roles: S.roles, header: M.header, headerSig: M.header ? M.header.sig : null, dateOrder: M.dateOrder, order: S.fit && S.fit.order };
     const kinds = new Map();
     for (const l of M.lines) kinds.set(l, lineKind(l, ctx));
     ctx.kinds = kinds;
@@ -746,7 +769,9 @@
       if (!(opts.joiner && opts.joiner !== 'auto') && conv && conv.joiner && conv.joiner !== joiner) { cand.join = { joiner: conv.joiner, why: 'bank convention (' + cand.join.why + ')' }; joiner = conv.joiner; }
       const glue = joiner === 'space' ? ' ' : '';
       const rows = b.rows.map(r => {
-        const out = { ...r, narration: norm(r._pieces.map(p => p.text).filter(Boolean).join(glue)) };
+        // (a label line and the whole narration under it are two parts, not one cut text: a space between them)
+        const ps = r._pieces.map(p => p.text).filter(Boolean);
+        const out = { ...r, narration: norm(echoed(r._pieces) ? ps[0] + ' ' + ps.slice(1).join(glue) : ps.join(glue)) };
         delete out._pieces; delete out._anchor; delete out._valueDate; delete out._subtotal;
         // (a row between two totals whose figures do not add up)
         if (out._flag) { out.flag = out._flag; delete out._flag; }
@@ -969,7 +994,10 @@
     const lines = all.slice(start, start + n).map(l => ({ page: l.page, y: l.y, h: l.h, sig: l.sig, text: l.text, header: M.header ? M.header.lines.includes(l) : false, items: l.tokens.map(t => ({ x0: t.x0, x1: t.x1, str: String(t.text) })) }));
     const width = Math.max(1, ...lines.flatMap(l => l.items.map(it => it.x1)));
     const cols = M.cols.map(c => ({ str: colKey(c), label: c.label || '', type: ROLE_TYPE[res.roles[c.id]] || res.roles[c.id] || 'ignore', x0: c.x0, x1: c.x1 }));
-    return { lines, cols, headerIndex: hdr >= 0 && hdr >= start ? hdr - start : -1, width };
+    // a monospace document (its tokens carry a character column) is drawn in a monospace font
+    const toks = all.flatMap(l => l.tokens);
+    const mono = toks.length > 0 && toks.filter(t => t.cc != null).length >= 0.8 * toks.length;
+    return { lines, cols, headerIndex: hdr >= 0 && hdr >= start ? hdr - start : -1, width, mono };
   }
   function previewLines(pages, n = 40, opts = {}, extra = {}) {
     const M = analyseOf(tokensOf(pages, extra.ocr, extra.tokens), opts);

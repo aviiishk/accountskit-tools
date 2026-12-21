@@ -24,6 +24,31 @@ module.exports = async function run() {
     t.ok('a row tail at the same height on every page (digits differ) is not furniture', !m2.lines.some(l => l.furniture));
   }
 
+  {
+    // a letterhead block printed again in the middle of a page (two logical pages on one sheet), its page number
+    // and print time differing: furniture at any height; the table continues under the repeated header
+    const head = n => [[[40, 'Demo Bank Ltd  MG ROAD BRANCH']], [[40, `Statement page ${n}   printed 21-12-2026 1${n}:0${n}`]], [[40, 'www.example.com/statements']],
+      [[40, 'Date'], [120, 'Details'], [330, 'Debit'], [420, 'Balance']]];
+    const rows = (k) => [0, 1, 2, 3].map(i => [[40, `${10 + k * 4 + i}/04/2026`], [120, `UPI/PERSON ${k}${i}`], [330, '10.00'], [420, (1000 - 10 * (k * 4 + i + 1)).toFixed(2)]]);
+    const p1 = page([...head(1), ...rows(0), ...head(2), ...rows(1)], { right: new Set([330, 420]) });
+    const p2 = page([...head(3), ...rows(2)], { right: new Set([330, 420]) });
+    const m = model([p1, p2]);
+    const mid = m.lines.filter(l => l.page === 1 && /Demo Bank|Statement page|example\.com/.test(l.text));
+    t.ok('a letterhead repeated mid-page is furniture there too', mid.length === 6 && mid.every(l => l.furniture), mid.map(l => `${l.furniture ? '' : '!'}${l.text}`).join(' | '));
+    t.eq('…and no row line is', m.lines.filter(l => l.furniture && /UPI\/PERSON/.test(l.text)).length, 0);
+  }
+  {
+    // a monospace report whose columns are one space apart: the rows' common starts split the runs
+    const P = 6, it = (s, col, row) => ({ x0: 30 + col * P, x1: 30 + (col + s.length) * P, y: 760 - row * 12, h: 10, str: s });
+    const body = [['Tran Id  Narration            Branch    Amount'], ['S1234567 UPI/ACME TRADERS     MG ROAD   100.00'], ['S7654321 NEFT/KIRAN MEHTA     CIVIL LNS 250.00'],
+      ['S1111111 BY CASH              MG ROAD    75.00'], ['S2222222 RTGS/BLUE LOTUS      MG ROAD   300.00'], ['S3333333 ACH/DEMO POWER LTD   STN ROAD   10.00']];
+    const items = body.map(([s], r) => it(s, 0, r));
+    for (let r = 0; r < 18; r++) items.push(it('NOTE LINE ' + r, 0, 10 + r));
+    const M = model([items]);
+    const l = M.lines.find(x => /ACME/.test(x.text));
+    t.ok('single-space columns of a monospace report are split by the rows', l && l.tokens.map(x => x.text).includes('MG ROAD') && l.tokens.some(x => /^UPI\/ACME TRADERS$/.test(x.text)), l && l.tokens.map(x => x.text).join(' | '));
+  }
+
   t.section('Stage D: columns from geometry');
   {
     const R = new Set([380, 460, 540]);

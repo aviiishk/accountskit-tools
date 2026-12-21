@@ -51,7 +51,10 @@ the time each stage takes. `node tools/perf-report.js` measures every statement 
 
 The reader is general: no bank is named in its logic. It finds columns from geometry and decides each column's
 role from the running-balance arithmetic. It decides the day/month order and how wrapped narrations are joined
-once per document. Header words, saved profiles and bank word lists are only hints, and the document's evidence
+once per document. PDFs whose text is drawn in fragments (one item per glyph, out of order, overprinted) are
+rebuilt into words by the page's character pitch, and monospace text reports (printed from an accounting
+program or a web page) are read on their character grid, with page totals and the grand total checked as
+checksums. Header words, saved profiles and bank word lists are only hints, and the document's evidence
 wins. A reading is accepted without questions only when every row balances. See
 [docs/READER-ALGORITHM.md](docs/READER-ALGORITHM.md) for the language-neutral specification (stages A–J).
 

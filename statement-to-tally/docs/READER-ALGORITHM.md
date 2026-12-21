@@ -45,6 +45,24 @@ Sources:
 
 - **PDF text items** (`{x0, x1, y, h, str}`). An item that holds a whole row (`01/04/2026   UPI/…   500.00`)
   is split at runs of three or more spaces. Each part is placed in proportion to its share of the characters.
+- **Fragmented text.** Some PDFs draw a word as several items (`01` `-` `04` `-` `26`), one item per glyph,
+  pieces in any order, or each glyph twice (bold by overprinting). Words are rebuilt per line, left to right,
+  measured in the page's *pitch* (the median width per character of its pieces):
+
+  | gap to the piece before | meaning |
+  |---|---|
+  | ≤ 0.25 pitch (`TOUCH`) | the same word: joined |
+  | ≤ about 1.6 pitch (`SPACE`) | a space: two words of a phrase, or two columns one space apart. Stage A cannot tell, so they stay two tokens and the columns (stage D) decide; inside one cell they are joined with a space |
+  | ≥ about 2 pitch | a cell boundary |
+
+  Overprints are dropped: a piece with the same text at about the same place, a piece whose text is what a
+  longer piece holds at that place, and a piece that starts inside the word so far repeating its last
+  characters (only the rest of it is added). With a proportional font the overlap is an estimate, so the
+  nearest match within two characters counts; on a monospace page it must be exact.
+- **Monospace text reports.** A page is monospace when, among 20 or more pieces, the middle 80% have a width
+  per character (measured against the text height) within 3% of each other. Its tokens get a character column
+  (`cc`). Their columns can be one space apart, so an item is also cut at a single space next to a date, time,
+  amount or Dr/Cr word. Which narration words are columns only the rows can tell (stage C, character grid).
 - **OCR words** (`{text, bbox}` in image pixels, `y` downwards). These are converted to PDF units with
   baseline = bottom of the box. Words on one line (baselines within a third of the height) are merged into
   phrases when the gap between them is small (about a third of the height). Numbers and dates always stay
@@ -80,7 +98,13 @@ Every token gets a kind from its cleaned text alone, with no context:
 
 **Dates.** A date with a named month (English, or the Hindi transliterations listed in the data) or in ISO
 order has a known order (`fixed`). Otherwise the parts are kept as "first number, second number". Two-digit
-years are 20xx.
+years (`16-02-26`) take their century from the statement period, else from today, and never fall more than a
+year after today (`01/01/98` is 1998; a two-digit year two years ahead is last century and rejected before
+1990).
+
+**Separators.** A token of three or more of `- _ . * = ~` only, or eight or more characters with no space of
+which at least 80% are one of those, is a rule: blank, and never evidence for a column, a header or a row. A
+rule may close a header or open a footer (stage C).
 
 **Amounts.** Indian (`1,23,456.78`) or western (`123,456.78`) grouping, or no grouping. The grouping must be
 consistent: the last group has three digits and the others two (Indian) or three (western). So `12,34` is not an
@@ -122,6 +146,38 @@ list is needed.
 - A row's last lines just below the last dated line belong to the table, not the page, when they are set as
   close as a row's own lines and closer than rows are to each other.
 
+**Furniture at any height.** Several printed pages set on one PDF page, or a letterhead printed again in the
+middle of a page, repeat the same block of lines wherever the printed page breaks. Four consecutive lines with no
+transaction and no amount (separator rules count, three of them with text), whose text with its small numbers
+masked comes back as the same four lines elsewhere in the document, are furniture. Further rules:
+
+- a line counts when the block comes back twice among lines not yet furniture, or when, at its place in the
+  block, another copy's line is already furniture (a mid-page letterhead matched by the top-of-page one);
+- a line whose every other line in the block is furniture in every copy, and whose copies differ (a print date
+  and time, a page number), is furniture too;
+- at a block's edges, a line that comes back less often than the core and is set apart from it, or that hugs a
+  row's line, or sits nearer the line outside the block than the block, is a row's narration line;
+- a separator rule closes a header or opens a footer: lines past it belong to the table;
+- a repeated header means the table continues below it; a lone repeated line (`BY CASH`) is no block.
+
+A Dr/Cr word on a line with no amount is a header's `Debit` / `Credit`, not a row's mark. Lines that are only
+a URL or a print date and time at the page's edges repeat like any other furniture.
+
+**The character grid of a monospace report.** A text report's columns can be one space apart, so a narration
+that fills its column runs into the next one as one phrase. On a monospace page a column boundary is a character
+position where:
+
+- the rows' lines keep starting a token (3 lines and 30% of them), and a header-like line above the rows starts
+  a word there too, or most of those tokens are figures, dates or codes; or
+- the last word of the rows' phrases sits there on half the rows, after different narrations, and a header
+  word starts there, or its values are a few repeated words (a branch: `MG ROAD`, `CIVIL LINES`); or
+- codes sit there, as tokens of their own or as the phrases' last word, on half the rows (70% numbers, codes
+  or `-`); or
+- the first word of the rows' phrases is a code ending one space before it, on half the rows, the codes all
+  different (`S1234567 UPI/ACME`).
+
+A row's token (and the header's) with a space just before such a position is cut there.
+
 **Table region.** On each page, the table runs from the first to the last transaction-looking line that is not
 furniture. If no line holds both a date and a number (a row's cells sit on different lines), lines with either
 one count.
@@ -150,6 +206,16 @@ components, and a token belongs to the column that holds its middle.
 
 **Token → column.** A token goes to the column it overlaps most. Otherwise it goes to the nearest column within
 one text height.
+
+**Flush-left text columns.** Text, code and number tokens that start at the same x on at least three
+transaction lines (and 30% of them) form a column when they are anchored: at least 80% of the no-amount tokens
+crossing that x also start where some transaction token starts. A cheque-number column between narration and
+amounts is found this way. Text components that are only a phrase's continuation, on two lines or fewer, are
+dropped.
+
+**Narration spilling into a neighbour.** On an amount line, a text token placed in a data column one space after
+a text-column token belongs to that text column. On a line with no amount, a text token that covers exactly one
+whole text column belongs to it, and a token with no column after a text-column token continues it.
 
 **Fragment repair.** A number or date cut by a wrap or a page break is joined with its fragment below, in the
 same column:
@@ -212,6 +278,10 @@ main line) is removed from the table.
 | `drcr` | amount A, Dr/Cr marker X | `±A` from X |
 | `signed` | amount A with signs | `A` with its sign |
 | `unsigned` | amount A without signs | `A`, sign unknown |
+
+A fifth variant, `unsigned` with the balance's own direction: when at least 80% of balances carry `Cr`/`Dr`, the
+amounts carry no sign and there is no Dr/Cr column, the balance's suffix is its sign (`Cr` positive, `Dr`
+negative, an overdraft), and the balance equation decides each amount's direction.
 
 Walk the lines that carry an amount. A balance may be printed half a line from its amount: then take the nearest
 line within 1.5 heights on the same page that has a balance and no amount. Between consecutive balances
@@ -342,7 +412,21 @@ It counts down when:
 - a channel code appears after a word (`…SHARMA NEFT/`) or glued onto one (`SHARMANEFT/`). That is the start
   of the next row.
 
-**Opening and closing balances.** The opening balance comes from an opening line, or from a balance with no
+**Subtotals and the grand total.** A line with no date whose withdrawal and deposit figures equal the sums of
+the rows since the previous subtotal (or since its page began) is a page total; one equal to the sums of every row
+so far is the grand total. Verified totals are no rows, and they are checksums for the rows they close. A line
+labelled as a total (`Page Total`, data/words.json) whose figures match neither flags the rows in between
+(`subtotal` issue: never silent). Without a label the arithmetic alone decides; the label is only a hint. A stray
+dateless row (`Page No: 3` read as 3) is left out of the sums when that makes them match.
+
+**Label rows.** Some reports print a short label on the dated line and the whole narration below it (`SWEEP` /
+`SWEEP TRANSFER TO [#]`). The row owns the line its label echoes: the second line is longer and begins with the
+label's first word, or holds the whole label. The reading with clearly more echoes (a third of the rows, and
+three more than the other reading) keeps label and detail together, whatever the line spacing suggests. The two
+are joined with a space.
+
+**Opening and closing balances.** A first dated row that has only a balance (no withdrawal, no deposit) is the
+opening balance, not a voucher. The opening balance comes from an opening line, or from a balance with no
 amount before the first row. Otherwise it is worked back from the first row. It may also come from a statement
 summary outside the table (`Opening Balance : 1,234.00`, or a label line with the numbers below). When one line
 holds several labels, each takes the first amount to its right. A dash right before the digits is a minus
@@ -512,5 +596,12 @@ shapes live in `localStorage` (key `stt.shapes.v1`) and can be exported and impo
   must be flagged (review or Adjust reading): a wrong reading may never be silent.
 - It runs the real statements and their byte-identical XML goldens (both git-ignored), the committed synthetic
   golden `tests/golden-synthetic/icici-like.*`, the browser flows and a 60-page, 3,000-row performance check.
+- The fuzzer varies the text layer as well as the layout: items split per glyph, at punctuation, per word or
+  at random points, drawn out of order or twice; monospace text reports (Courier, one-space column gaps,
+  dashed rules, page and grand totals); several logical pages per physical page with a repeated letterhead;
+  a balance-only first row, two-digit years, Cr/Dr balances, label + detail rows and narrations spilling into
+  the reference column.
+- Seeds listed under `open` in `tests/fuzz/regressions.json` still fail and are not run by default; run one
+  with `--seed`.
 - `npm run fuzz -- --n 5000` runs a longer fuzz. Failures are written to `tests/fuzz/failures/`
   (git-ignored).

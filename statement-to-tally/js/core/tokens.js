@@ -152,12 +152,15 @@
   // The character pitch of a page: the median width per character of its text pieces, and how much it varies
   // (a monospace "text report" printed from a web page or an accounting program varies by well under 3 %).
   function pitchOf(ps) {
-    const w = ps.filter(p => p.text.length >= 1 && p.x1 > p.x0).map(p => (p.x1 - p.x0) / p.text.length).sort((a, b) => a - b);
+    const ok = ps.filter(p => p.text.length >= 1 && p.x1 > p.x0);
+    const w = ok.map(p => (p.x1 - p.x0) / p.text.length).sort((a, b) => a - b);
     if (!w.length) return { pitch: 0, mono: false };
     const pitch = w[w.length >> 1];
-    const q = f => w[Math.min(w.length - 1, Math.floor(w.length * f))];
-    // the middle 80 % of pieces within 3 % of the pitch
-    const mono = w.length >= 20 && (q(0.9) - q(0.1)) / pitch < 0.03;
+    // the middle 80 % of pieces within 3 % of the median width per character, measured against the text
+    // height (a footer in a smaller size of the same monospace font is just as monospace)
+    const r = ok.map(p => (p.x1 - p.x0) / p.text.length / (p.h > 0 ? p.h : 1)).sort((a, b) => a - b);
+    const q = f => r[Math.min(r.length - 1, Math.floor(r.length * f))];
+    const mono = r.length >= 20 && (q(0.9) - q(0.1)) / r[r.length >> 1] < 0.03;
     return { pitch, mono };
   }
   // Words from pdf.js items (Stage A.1). Some PDFs give fragments, not words: a date "01-04-25" as five touching
@@ -169,10 +172,32 @@
   // token also gets its character column (cc) and the page's pitch.
   const TOUCH = 0.25, SPACE = 1.6;
   function fromItems(items, page, src = 'pdf') {
-    const ps = pieces(items, page, src);
+    let ps = pieces(items, page, src);
     if (src !== 'pdf' || ps.length < 2) return ps;
     const { pitch, mono } = pitchOf(ps);
     if (!pitch) return ps;
+    // a monospace text report's columns may be one space apart, and pdf.js runs such neighbours into one item
+    // ("02/05/26 03:41:09 AM UPI/…"): there an item is cut at a space next to a date, a time, an amount or a
+    // Dr/Cr word (words of a narration stay together: which of them are columns only the rows can tell)
+    const DATAISH = new Set(['date', 'time', 'amount', 'drcr']);
+    if (mono) ps = ps.flatMap(p => {
+      if (!/\s/.test(p.text)) return [p];
+      const w = (p.x1 - p.x0) / p.text.length, words = [];
+      const re = /\S+/g;
+      let m;
+      while ((m = re.exec(p.text))) words.push({ at: m.index, s: m[0], d: DATAISH.has(typeOf(m[0]).k) });
+      const out = [];
+      let cur = null;
+      for (const x of words) {
+        // (a time keeps its AM/PM)
+        if (cur && cur.d && /^[ap]\.?m\.?$/i.test(x.s) && TIME_ONLY.test(cur.s + ' ' + x.s)) { cur.s = p.text.slice(cur.at, x.at + x.s.length); continue; }
+        if (cur && !x.d && !cur.d) { cur.s = p.text.slice(cur.at, x.at + x.s.length); continue; }
+        if (cur) out.push(cur);
+        cur = { at: x.at, s: x.s, d: x.d };
+      }
+      if (cur) out.push(cur);
+      return out.map(x => Object.assign({}, p, { x0: p.x0 + x.at * w, x1: p.x0 + (x.at + x.s.length) * w, text: x.s }));
+    });
     // lines: baselines within max(1.5, 0.35·h), as Stage C groups them
     const byY = ps.slice().sort((a, b) => b.y - a.y || a.x0 - b.x0);
     const lines = [];
@@ -183,13 +208,62 @@
     const out = [];
     const x0 = Math.min(...ps.map(p => p.x0));
     for (const l of lines) {
-      const row = l.items.sort((a, b) => a.x0 - b.x0 || a.x1 - b.x1);
+      // overprint inside a longer piece: pdf.js may run the first drawing of a word on into the next words while
+      // the second drawing stays apart ("TO" over "TO TRANSFER-…"): a piece whose text is what the longer piece
+      // holds at that place is dropped
+      // (or, the two drawings run on differently, the second starts inside the first with the first's tail: that
+      // part of it is dropped)
+      const wide = l.items.slice().sort((a, b) => (b.x1 - b.x0) - (a.x1 - a.x0));
+      const drop = new Set();
+      for (const t of l.items) for (const u of wide) {
+        if (u === t || drop.has(u) || t.x0 < u.x0 - 0.5 * pitch || t.x0 > u.x1 - 0.5 * pitch) continue;
+        const longer = u.text.length > t.text.length || (u.text.length === t.text.length && u.x0 < t.x0);
+        if (!longer) continue;
+        // (where t falls in u is an estimate with a proportional font: the nearest match within two characters)
+        const w = (u.x1 - u.x0) / u.text.length, at = Math.round((t.x0 - u.x0) / w);
+        // (exact on a monospace page; and only a piece that ends inside u)
+        // (or, ending where u ends, u's last characters: wide letters "XXXXXXXX9696" throw the estimate off)
+        if (t.x0 >= u.x0 - 0.1 * w && Math.abs(t.x1 - u.x1) <= 0.25 * pitch && u.text.endsWith(t.text)) { drop.add(t); break; }
+        if (t.x0 >= u.x0 - 0.1 * w && t.x1 <= u.x1 + 0.5 * pitch && (mono ? [0] : [0, -1, 1]).some(d => at + d >= 0 && u.text.startsWith(t.text, at + d))) { drop.add(t); break; }
+      }
+      // pieces drawn out of reading order: pdf.js may run two of them into one item with a space where a third,
+      // drawn later, sits ("Y YE" with "/" inside it): the third goes in at that space ("Y/YE")
+      for (const u of l.items) {
+        if (drop.has(u) || !/\s/.test(u.text)) continue;
+        const inside = l.items.filter(t => t !== u && !drop.has(t) && t.x0 >= u.x0 - 0.1 && t.x1 <= u.x1 + 0.1 && !/\s/.test(t.text)).sort((a, b) => a.x0 - b.x0);
+        if (!inside.length) continue;
+        const w = (u.x1 - u.x0) / u.text.length;
+        const spaces = [...u.text].map((c, i) => (/\s/.test(c) ? i : -1)).filter(i => i >= 0);
+        if (inside.length > spaces.length) continue;
+        const chars = [...u.text];
+        const used = new Set();
+        for (const t of inside) {
+          const at = spaces.filter(i => !used.has(i)).sort((a, b) => Math.abs(u.x0 + a * w - t.x0) - Math.abs(u.x0 + b * w - t.x0))[0];
+          used.add(at); chars[at] = t.text; drop.add(t);
+        }
+        u.text = chars.join('');
+      }
+      const row = l.items.filter(t => !drop.has(t)).sort((a, b) => a.x0 - b.x0 || a.x1 - b.x1);
       let cur = null;
       for (const t of row) {
         if (cur) {
           // overprint: the same text again at about the same place
           if (t.text === cur.lastText && Math.abs(t.x0 - cur.lastX0) < 0.5 * pitch) continue;
           const gap = t.x0 - cur.x1;
+          // a piece starting inside the word so far with that word's last characters (each glyph drawn twice,
+          // pdf.js running the second drawing on into the next glyphs: "UPI/L" "LA" "ATA VERMA/"): the rest of it
+          // continues the word. How many characters overlap: exact on a monospace page; with a proportional font
+          // an estimate (a narrow "I" overlaps by under half a pitch), so the nearest match within two
+          // (the second drawing starts inside the first and runs on differently: "TO TRANSFER-" over "TO")
+          const tw = (t.x1 - t.x0) / t.text.length;
+          if (gap < 0 && t.x0 > cur.x0 - 0.5 * pitch && -gap >= (mono ? 0.5 : 0.3) * tw) {
+            const est = Math.max(1, Math.round(-gap / (mono ? pitch : tw)));
+            const near = mono ? [0] : [0, -1, 1, -2, 2];
+            const n = near.map(d => est + d).find(k => k >= 1 && k < t.text.length && cur.text.endsWith(t.text.slice(0, k)));
+            if (n) { cur.text += t.text.slice(n); cur.x1 = Math.max(cur.x1, t.x1); cur.lastText = t.text; cur.lastX0 = t.x0; continue; }
+            // (a piece inside the word so far that repeats what the word has there)
+            if (est >= t.text.length - 2 && near.some(d => { const at = cur.text.length - est + d; return at >= 0 && cur.text.startsWith(t.text, at); })) continue;
+          }
           if (gap <= TOUCH * pitch && gap > -0.5 * pitch) { cur.text += t.text; cur.x1 = Math.max(cur.x1, t.x1); cur.lastText = t.text; cur.lastX0 = t.x0; continue; }
           out.push(cur);
         }
@@ -216,8 +290,20 @@
       const last = out[out.length - 1];
       const sameLine = last && Math.abs(last.y - t.y) <= Math.max(1.5, 0.35 * Math.max(t.h, last.h));
       const plain = x => typeOf(x.text).k === 'text';
-      if (sameLine && t.x0 - last.x1 < 0.6 * t.h && plain(t) && plain(last)) { last.text += ' ' + t.text; last.x1 = t.x1; }
+      // (an AM/PM after a time is the time's: glueLine joins them, no narration word joins it)
+      const ampm = x => /^[ap]\.?m\.?$/i.test(x.text);
+      if (sameLine && t.x0 - last.x1 < 0.6 * t.h && plain(t) && plain(last) && !ampm(last) && !ampm(t)) { last.text += ' ' + t.text; last.x1 = t.x1; }
       else out.push({ ...t });
+    }
+    // a monospace page read by OCR: words of five or more letters keep the same width per character (within
+    // 4 %, the boxes jitter): the page's pitch and each token's character column, as for a text layer
+    const ws = toks.filter(t => t.text.length >= 5).map(t => (t.x1 - t.x0) / t.text.length).sort((a, b) => a - b);
+    if (ws.length >= 20) {
+      const med = ws[ws.length >> 1], q = f => ws[Math.min(ws.length - 1, Math.floor(ws.length * f))];
+      if ((q(0.9) - q(0.1)) / med < 0.04) {
+        const x0 = Math.min(...out.map(t => t.x0));
+        for (const t of out) { t.pitch = med; t.cc = Math.round((t.x0 - x0) / med); }
+      }
     }
     return out;
   }
@@ -286,14 +372,30 @@
       const t = toks[i];
       const last = out[out.length - 1];
       if (last && t.src !== 'cell') {
-        const gap = t.x0 - last.x1, near = gap < 0.6 * Math.max(t.h, last.h);
+        // (near: under 0.6 of the text height, or a space of a monospace page)
+        const gap = t.x0 - last.x1, near = gap < 0.6 * Math.max(t.h, last.h) || (t.pitch && last.cc != null && gap <= 1.2 * t.pitch);
         // amount + Dr/Cr suffix
-        if (near && (last.k === 'amount' || last.k === 'int') && t.k === 'drcr') {
+        // (within a text height: OCR boxes jitter, and a short page gives no pitch to measure a space by)
+        if ((near || gap < Math.max(t.h, last.h)) && (last.k === 'amount' || last.k === 'int') && t.k === 'drcr') {
           const k = typeOf(last.text + ' ' + t.text);
-          if (k.k === 'amount') { Object.assign(last, k, { text: last.text + ' ' + t.text, x1: t.x1 }); continue; }
+          // (numX1: where the figure itself ends, for digits wrapped under it)
+          if (k.k === 'amount') { Object.assign(last, k, { text: last.text + ' ' + t.text, numX1: last.x1, x1: t.x1 }); continue; }
         }
-        // a time and its AM/PM read as two words (OCR)
-        if (near && (last.k === 'time' || (last.k === 'date' && /\d:\d\d$/.test(last.text))) && /^[ap]\.?m\.?$/i.test(t.text)) {
+        // a time, then "AM UPI/…" run into one piece: the AM/PM is the time's, the rest a token of its own
+        const lead = /^([ap]\.?m\.?)\s+(\S.*)$/i.exec(t.text);
+        if (lead && gap < 1.1 * Math.max(t.h, last.h) && (last.k === 'time' || (last.k === 'date' && /\d:\d\d$/.test(last.text)))) {
+          const k = typeOf(last.text + ' ' + lead[1]);
+          if (k.k === last.k) {
+            const w = (t.x1 - t.x0) / t.text.length, cut = t.text.length - lead[2].length;
+            Object.assign(last, k, { text: last.text + ' ' + lead[1], x1: t.x0 + lead[1].length * w });
+            const rest = Object.assign({}, t, typeOf(lead[2]), { text: lead[2], x0: t.x0 + cut * w });
+            if (rest.cc != null) rest.cc += cut;
+            out.push(rest);
+            continue;
+          }
+        }
+        // a time and its AM/PM read as two words (OCR; a space of a monospace page is wider than 0.6 heights)
+        if (gap < 1.1 * Math.max(t.h, last.h) && (last.k === 'time' || (last.k === 'date' && /\d:\d\d$/.test(last.text))) && /^[ap]\.?m\.?$/i.test(t.text)) {
           const k = typeOf(last.text + ' ' + t.text);
           if (k.k === last.k) { Object.assign(last, k, { text: last.text + ' ' + t.text, x1: t.x1 }); continue; }
         }
@@ -301,10 +403,28 @@
         if (near && last.k !== 'date' && /\d|[A-Za-z]/.test(t.text)) {
           const joined = last.text + ' ' + t.text;
           const k = typeOf(joined);
-          if (k.k === 'date' && last.k !== 'text' && (t.k !== 'text' || monthOf(t.text))) { Object.assign(last, k, { text: joined, x1: t.x1 }); continue; }
-          const three = toks[i + 1] && toks[i + 1].x0 - t.x1 < 0.6 * t.h ? typeOf(joined + ' ' + toks[i + 1].text) : null;
+          // (or a month name, then the rest: "Feb" + "05, 2026")
+          if (k.k === 'date' && ((last.k !== 'text' && (t.k !== 'text' || monthOf(t.text))) || (monthOf(last.text) && /^\d/.test(t.text)))) { Object.assign(last, k, { text: joined, x1: t.x1 }); continue; }
+          const g2 = toks[i + 1] ? toks[i + 1].x0 - t.x1 : Infinity;
+          const three = g2 < 0.6 * t.h || (t.pitch && t.cc != null && g2 <= 1.2 * t.pitch) ? typeOf(joined + ' ' + toks[i + 1].text) : null;
           // "16 Mar 2026" or "Mar 16, 2026" read as three words
           if (three && three.k === 'date' && (((last.k === 'int' || last.k === 'amountPart') && monthOf(t.text)) || (monthOf(last.text) && (t.k === 'int' || t.k === 'amountPart')))) { Object.assign(last, three, { text: joined + ' ' + toks[i + 1].text, x1: toks[i + 1].x1 }); i++; continue; }
+          // (the year run into the next column's text, one space on: "Apr" "20," "2026 IMPS/…")
+          const nx = toks[i + 1], sp = nx && g2 <= 1.2 * (t.pitch || t.h) ? nx.text.indexOf(' ') : -1;
+          if (sp > 0 && monthOf(last.text) && (t.k === 'int' || t.k === 'amountPart')) {
+            const yr = nx.text.slice(0, sp), k3 = typeOf(joined + ' ' + yr);
+            if (k3.k === 'date' && /^\d{2,4}$/.test(yr)) {
+              const w = (nx.x1 - nx.x0) / nx.text.length;
+              Object.assign(last, k3, { text: joined + ' ' + yr, x1: nx.x0 + sp * w });
+              const rest = nx.text.slice(sp + 1);
+              const { k: _k, num: _n, d: _d, ...bare } = nx;
+              toks[i + 1] = Object.assign(bare, typeOf(rest), { text: rest, x0: nx.x0 + (sp + 1) * w });
+              if (nx.cc != null) toks[i + 1].cc = nx.cc + sp + 1;
+              i++;
+              out.push(toks[i]);
+              continue;
+            }
+          }
         }
       }
       out.push(t);

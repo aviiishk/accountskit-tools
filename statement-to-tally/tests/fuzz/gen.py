@@ -14,6 +14,13 @@ two lines; single-line cells at the top, middle or bottom of the row; 1-4 narrat
 word-wrapped, left-aligned or centred; numbers that wrap 1-2 digits; rows split by page breaks; running headers,
 footers, page numbers; oldest or newest first; opening, closing and total rows, summary boxes; 10% without a
 balance column. (OCR is simulated by the runner on 5% of seeds: word items with jitter.)
+
+Text-layer variants (drawn from a second random stream, so the layouts above stay what they were per seed):
+items split per glyph, at punctuation, per word or at random points inside words, drawn out of reading order,
+some drawn twice (overprint); monospace text reports (Courier, one-space column gaps, dashed rules, Page Total and
+Grand Total lines); several printed pages per PDF page (the letterhead and header again mid-page, URL and print
+date lines); a dated opening row with a balance and no amount; dd-mm-yy dates; label + detail narrations (a short
+label on the dated line, the whole narration on the line below, running across the columns to its right).
 """
 import json
 import os
@@ -26,6 +33,7 @@ from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas
 
 FONT = 'Helvetica'
+MONO = 'Courier'
 MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC']
 FIRST = ['ASHA', 'RAVI', 'MEERA', 'KIRAN', 'ARJUN', 'NEHA', 'VIKRAM', 'POOJA', 'SURESH', 'LATA', 'ROHAN', 'ANIL', 'DIVYA', 'MANOJ', 'SIMA']
 LAST = ['VERMA', 'NAIR', 'RAO', 'MEHTA', 'IYER', 'DAS', 'KAPOOR', 'SHARMA', 'JOSHI', 'PILLAI', 'BOSE', 'MENON']
@@ -84,6 +92,7 @@ def fmt_date(d, f, rng_time=None):
         'dd-mm-yyyy': '%02d-%02d-%d' % (d.day, d.month, d.year),
         'dd.mm.yy': '%02d.%02d.%02d' % (d.day, d.month, yy),
         'dd/mm/yy': '%02d/%02d/%02d' % (d.day, d.month, yy),
+        'dd-mm-yy': '%02d-%02d-%02d' % (d.day, d.month, yy),
         'dd-Mon-yyyy': '%02d-%s-%d' % (d.day, m, d.year),
         'dd Mon yyyy': '%02d %s %d' % (d.day, m.title(), d.year),
         'dd-Mon-yy': '%02d-%s-%02d' % (d.day, m, yy),
@@ -206,6 +215,25 @@ def params(rng):
     return P
 
 
+def variants(rv, P):
+    """Text-layer variants, from their own random stream (rv)."""
+    V = {}
+    V['frag'] = rv.choice([None] * 6 + ['glyph', 'punct', 'word1', 'random'])
+    V['shuffle'] = V['frag'] is not None and rv.random() < 0.35
+    V['overprint'] = rv.random() < 0.12
+    V['mono'] = rv.random() < 0.18
+    V['monoGap'] = rv.choice([1, 1, 2])
+    V['rules'] = V['mono'] and rv.random() < 0.8
+    V['pageTotals'] = V['mono'] and P['scheme'] == 'a' and rv.random() < 0.6
+    V['multi'] = rv.random() < 0.12
+    V['perLogical'] = rv.randint(5, 14)
+    V['urlLine'] = rv.random() < 0.15
+    V['openingDated'] = rv.random() < 0.12 and not P['newestFirst'] and not P['noBalance']
+    V['yy'] = rv.random() < 0.12
+    V['label'] = rv.random() < 0.12 and P['align'] == 'top' and not P['noBalance'] and not P['newestFirst']
+    return V
+
+
 def build_rows(rng, P):
     pool = [name(rng) for _ in range(rng.randint(3, 8))] + rng.sample(SHOPS, 2)
     bal = round(rng.uniform(500, 90000), 2) if not P['overdraft'] else round(rng.uniform(-5000, 2000), 2)
@@ -283,20 +311,69 @@ def header_lines(rng, P):
 
 
 class Doc:
-    def __init__(self, path, size):
+    """Text drawn as the variants say: whole strings, or pieces of them (glyphs, punctuation, words, random cuts),
+    in reading order or shuffled per page, some drawn twice in the same place."""
+
+    def __init__(self, path, size, font=FONT, V=None, rv=None):
         self.c = canvas.Canvas(path, pagesize=size)
         self.w, self.h = size
+        self.font = font
+        self.V = V or {}
+        self.rv = rv or random.Random(0)
+        self.items = []
+
+    def pieces(self, s):
+        mode = self.V.get('frag')
+        if not mode:
+            return [(0, s)]
+        import re
+        if mode == 'glyph':
+            parts = [(m.start(), m.group()) for m in re.finditer(r'\S', s)]
+        elif mode == 'punct':
+            parts = [(m.start(), m.group()) for m in re.finditer(r'[A-Za-z0-9]+|[^A-Za-z0-9\s]', s)]
+        elif mode == 'word1':
+            parts = [(m.start(), m.group()) for m in re.finditer(r'\S+', s)]
+        else:
+            parts = []
+            for m in re.finditer(r'\S+', s):
+                w, at = m.group(), m.start()
+                while len(w) > 1 and self.rv.random() < 0.5:
+                    k = self.rv.randint(1, len(w) - 1)
+                    parts.append((at, w[:k]))
+                    at, w = at + k, w[k:]
+                parts.append((at, w))
+        return parts
 
     def text(self, x, y, s, fs, align='left', width=None):
         if not s:
             return
-        self.c.setFont(FONT, fs)
-        w = stringWidth(s, FONT, fs)
+        w = stringWidth(s, self.font, fs)
         if align == 'right':
             x = x - w
         elif align == 'centre' and width:
             x = x + (width - w) / 2
-        self.c.drawString(x, y, s)
+        for at, piece in self.pieces(s):
+            px = x + stringWidth(s[:at], self.font, fs)
+            self.items.append((fs, px, y, piece))
+            if self.V.get('overprint') and self.rv.random() < 0.25:
+                self.items.append((fs, px, y, piece))
+
+    def flush(self):
+        items = self.items
+        if self.V.get('shuffle'):
+            self.rv.shuffle(items)
+        for fs, x, y, s in items:
+            self.c.setFont(self.font, fs)
+            self.c.drawString(x, y, s)
+        self.items = []
+
+    def page(self):
+        self.flush()
+        self.c.showPage()
+
+    def save(self):
+        self.flush()
+        self.c.save()
 
 
 def layout(rng, P, all_cells, hl):
@@ -305,8 +382,11 @@ def layout(rng, P, all_cells, hl):
     widths = {}
     for c in P['cols']:
         texts = [t for cl in all_cells for t in cl.get(c, [])] + [l[c] for l in hl if c in l]
-        widths[c] = max([stringWidth(t, FONT, fs) for t in texts] + [fs]) + 2
+        widths[c] = max([stringWidth(t, P['fontName'], fs) for t in texts] + [fs]) + (0 if P.get('mono') else 2)
     gap = rng.uniform(8, 18)
+    if P.get('mono'):
+        # a text report: columns one or two spaces apart
+        gap = stringWidth(' ', MONO, fs) * P['monoGap']
     total = sum(widths[c] for c in P['cols']) + gap * (len(P['cols']) - 1) + 60
     size = A4 if total <= A4[0] else landscape(A4)
     if total > size[0]:
@@ -323,7 +403,8 @@ def layout(rng, P, all_cells, hl):
     return size, X
 
 
-def draw(path, P, rows, opening, rng):
+def draw(path, P, rows, opening, rng, rv):
+    V = P['V']
     order = list(reversed(rows)) if P['newestFirst'] else rows
     hl, labels = header_lines(rng, P)
     right = {'debit', 'credit', 'amount', 'balance', 'serial'}
@@ -384,10 +465,14 @@ def draw(path, P, rows, opening, rng):
         r['serial'] = i + 1
     for r in rows:
         r['cells'] = cells(r)
+        if V.get('label'):
+            # a short label on the dated line; the whole narration on the line below the next one
+            r['cells']['narration'] = [r['label']]
     size, XX = layout(rng, P, [r['cells'] for r in rows], hl)
     X.update(XX)
     fs, lh = P['font'], P['lineH']
-    doc = Doc(path, size)
+    doc = Doc(path, size, P['fontName'], V, rv)
+    right_edge = max(x + w for x, w in X.values())
 
     top = size[1] - 36
     bottom = 50
@@ -402,16 +487,66 @@ def draw(path, P, rows, opening, rng):
             doc.text(30, 24, 'This is a computer generated statement and needs no signature.', fs - 1)
         if P['pageNo']:
             doc.text(size[0] - 90, 24, 'Page %d' % page, fs - 1)
+        if V.get('urlLine'):
+            doc.text(30, 12, 'https://ib.example.test/report/tran_rpt.jsp?sid=%s  %s' % (P['acct'][-6:], P['printed']), fs - 1)
+
+    def rule(y):
+        # a dashed rule across the table (a text report)
+        n = int((right_edge - 30) / max(0.1, stringWidth('-', P['fontName'], fs)))
+        doc.text(30, y, '-' * n, fs)
+        return y - lh
 
     def header(y):
         for li, l in enumerate(hl):
             for c, s in l.items():
                 put(c, y, s)
             y -= fs * 1.15 if li < len(hl) - 1 else lh + 3
+        if V.get('rules'):
+            y = rule(y + 2)
         return y
+
+    def letterhead(y, logical):
+        # a printed page's letterhead, the same words on every printed page but its number
+        doc.text(30, y, P['bankName'].upper(), fs); y -= lh
+        doc.text(30, y, 'BRANCH : %s' % P['branchName'], fs); y -= lh
+        doc.text(30, y, 'Statement of account', fs); y -= lh
+        doc.text(30, y, 'Page No: %d' % logical, fs); y -= lh
+        if V.get('rules'):
+            y = rule(y)
+        return y
+
+    totals = {'debit': 0.0, 'credit': 0.0, 'bal': None, 'n': 0}
+
+    def page_total(y):
+        if not V.get('pageTotals') or not totals['n']:
+            return y
+        if V.get('rules'):
+            y = rule(y)
+        put('narration', y, 'Page Total:')
+        put('debit', y, money(totals['debit'], P))
+        put('credit', y, money(totals['credit'], P))
+        if 'balance' in X and totals['bal'] is not None:
+            put('balance', y, bal_text(totals['bal'], P))
+        y -= lh
+        if V.get('rules'):
+            y = rule(y)
+        totals.update(debit=0.0, credit=0.0, n=0)
+        return y
+
+    reserve = (4 * lh if V.get('pageTotals') else 0)
+
+    def new_page():
+        nonlocal y, page
+        doc.page()
+        page += 1
+        furniture(page)
+        y = top
 
     # page 1: the bank, the holder, the account, the period, maybe a summary box
     furniture(1)
+    logical = 1
+    if V.get('multi'):
+        y = letterhead(y, logical)
     doc.text(30, y, P['bankName'], fs + 3)
     y -= lh * 1.6
     doc.text(30, y, 'Account Name : %s' % P['holder'], fs)
@@ -431,15 +566,31 @@ def draw(path, P, rows, opening, rng):
         y -= lh
     first_row = order[0]
     if P['openingRow'] and 'balance' in X:
-        put('narration', y, 'Opening Balance')
+        if V.get('openingDated'):
+            # the first line of the table: the first day's date and the balance brought forward, no amount
+            put('date', y, fmt_date(first_row['date'], P['dateFmt']))
+            if P['openingLabel']:
+                put('narration', y, P['openingLabel'])
+        else:
+            put('narration', y, 'Opening Balance')
         put('balance', y, bal_text(opening, P))
         y -= lh + P['rowGap']
-    for r in order:
+    for ri, r in enumerate(order):
         c = r['cells']
         H = max(len(v) for v in c.values())
+        if V.get('label'):
+            H = 3
         need = H * lh
-        if y - need < bottom:
-            if P['splitRows'] and len(c['narration']) >= 2 and y - lh * 2 >= bottom:
+        if V.get('multi') and ri and ri % V['perLogical'] == 0 and y - need - 8 * lh - reserve >= bottom:
+            # the next printed page starts on the same PDF page: a total, the letterhead, the header again
+            y = page_total(y)
+            y -= lh
+            logical += 1
+            y = letterhead(y, logical)
+            if P['header'] != 'none':
+                y = header(y)
+        if y - need - reserve < bottom:
+            if P['splitRows'] and len(c['narration']) >= 2 and y - lh * 2 >= bottom and not V.get('pageTotals'):
                 # the row starts here and its narration goes on at the top of the next page
                 k = max(1, int((y - bottom) / lh))
                 k = min(k, len(c['narration']) - 1)
@@ -447,20 +598,18 @@ def draw(path, P, rows, opening, rng):
                 for kk, v in first.items():
                     for j, s in enumerate(v):
                         put(kk, y - j * lh, s)
-                doc.c.showPage()
-                page += 1
-                furniture(page)
-                y = top
+                new_page()
                 if P['header'] == 'every':
                     y = header(y)
                 for j, s in enumerate(c['narration'][k:]):
                     put('narration', y - j * lh, s)
                 y -= (len(c['narration']) - k) * lh + P['rowGap'] + 2
                 continue
-            doc.c.showPage()
-            page += 1
-            furniture(page)
-            y = top
+            y = page_total(y)
+            new_page()
+            if V.get('multi'):
+                logical += 1
+                y = letterhead(y, logical)
             if P['header'] == 'every':
                 y = header(y)
         for kk, v in c.items():
@@ -468,21 +617,27 @@ def draw(path, P, rows, opening, rng):
             off = 0 if P['align'] == 'top' else (H - m) / 2.0 if P['align'] == 'centre' else (H - m)
             for j, s in enumerate(v):
                 put(kk, y - (off + j) * lh, s)
+        if V.get('label'):
+            # the whole narration two lines down, running on across the columns to the right of it
+            doc.text(X['narration'][0], y - 2 * lh, r['text'], fs)
+        totals['debit'] += r['debit']; totals['credit'] += r['credit']; totals['bal'] = r['balance']; totals['n'] += 1
         y -= H * lh + P['rowGap'] + 2
-    if P['totalRow']:
+    if V.get('pageTotals'):
+        y = page_total(y)
+    if P['totalRow'] or V.get('pageTotals'):
         if y - lh < bottom:
-            doc.c.showPage(); page += 1; furniture(page); y = top
-        put('narration', y, 'Total')
+            new_page()
+        put('narration', y, 'Grand Total:' if V.get('pageTotals') else 'Total')
         if P['scheme'] == 'a':
             put('debit', y, money(sum(r['debit'] for r in rows), P))
             put('credit', y, money(sum(r['credit'] for r in rows), P))
         y -= lh
     if P['closingRow'] and 'balance' in X:
         if y - lh < bottom:
-            doc.c.showPage(); page += 1; furniture(page); y = top
+            new_page()
         put('narration', y, 'Closing Balance')
         put('balance', y, bal_text(rows[-1]['balance'], P))
-    doc.c.save()
+    doc.save()
     P['pagesDrawn'] = page
 
 
@@ -497,8 +652,30 @@ def make(seed, out):
     if P['newestFirst']:
         # newest first: no opening/closing rows inside the table (their place would be ambiguous)
         P['openingRow'] = P['closingRow'] = False
+    rv = random.Random(seed * 7919 + 104729)
+    V = P['V'] = variants(rv, P)
+    P['mono'], P['monoGap'] = V['mono'], V['monoGap']
+    P['fontName'] = MONO if V['mono'] else FONT
+    P['branchName'] = rv.choice(['MG ROAD', 'CIVIL LINES', 'STATION ROAD'])
+    P['printed'] = '%02d-%02d-%d %02d:%02d:%02d' % (rv.randint(1, 28), rv.randint(1, 12), 2026, rv.randint(0, 23), rv.randint(0, 59), rv.randint(0, 59))
+    P['openingLabel'] = rv.choice(['', 'Opening Balance', 'B/F'])
+    if V['openingDated']:
+        P['openingRow'] = True
+        # (the opening row prints the whole date in the date column: a bank sizes that column for it, so the
+        # rows' dates are not split either)
+        P['splitDate'] = False
+    if V['yy'] and P['dateFmt'] in ('dd/mm/yyyy', 'dd-mm-yyyy'):
+        P['dateFmt'] = 'dd-mm-yy'
+        P['splitDate'] = False
+    if V['label']:
+        P['time'], P['splitDate'], P['wrapDigits'] = None, False, False
+        import re
+        for r in rows:
+            m = re.match(r'[^/\- ]+[/\-]?', r['text'])
+            r['label'] = m.group(0) if m else r['text'][:6]
+            r['narration'] = norm(r['label'] + ' ' + r['text'])
     path = os.path.join(out, 'fz-%d.pdf' % seed)
-    draw(path, P, rows, opening, rng)
+    draw(path, P, rows, opening, rng, rv)
     has_bal = not P['noBalance']
     # Statements nothing in the document can decide: no balance and debit/credit columns told apart only by
     # wording the reader does not know (or no header at all), or an unsigned single amount.

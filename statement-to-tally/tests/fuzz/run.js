@@ -42,12 +42,14 @@ function generate(seeds) {
   for (const [a, b] of runs) execFileSync(py, [GEN, OUT, String(a), String(b)], { stdio: 'inherit' });
 }
 
-// 5% of seeds read as OCR would give them: one item per word, positions jittered.
+// 5% of seeds read as OCR would give them: one item per word, positions jittered. OCR sees the printed page, not
+// how its text was drawn: fragments and overprints are words again first (the text-layer variants of gen.py).
+const K = require('../../js/core/tokens.js');
 const isOcr = seed => seed % 20 === 7;
 function asOcr(pages, seed) {
   let x = seed * 9301 + 49297;
   const rnd = () => ((x = (x * 9301 + 49297) % 233280) / 233280 - 0.5);
-  return pages.map(items => items.flatMap(it => {
+  return pages.map((items, pi) => K.fromItems(items, pi + 1).map(t => ({ x0: t.x0, x1: t.x1, y: t.y, h: t.h, str: t.text })).flatMap(it => {
     const words = String(it.str).split(/(\s+)/);
     const w = (it.x1 - it.x0) / Math.max(1, it.str.length);
     const out = [];
