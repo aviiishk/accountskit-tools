@@ -1,0 +1,2 @@
+# byte-identical XML goldens: never convert line endings
+statement-to-tally/tests/golden-synthetic/** -text
