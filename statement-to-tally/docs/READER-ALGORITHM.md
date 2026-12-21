@@ -16,6 +16,7 @@ from this page alone. The code follows the same stages:
 | H | Statement details: bank, account, holder, period | `js/core/meta.js` |
 | I | Confidence, acceptance, saved profiles, Adjust reading | `js/core/solve.js`, `js/core/profiles.js`, `js/app/mapping.js` |
 | J | The party name from each narration | `js/core/party.js` |
+| — | Input files: what a file is, encodings, delimiters, several files, several accounts | `js/core/inputs.js`, `js/core/pdf-lines.js` |
 
 **Principles.**
 
@@ -34,6 +35,66 @@ Coordinates: `x` grows to the right and `y` grows upwards (PDF convention). `h` 
 as a unit means the larger of the two text heights involved.
 
 ---
+
+## Input files
+
+Before stage A, the file itself.
+
+**What a file is** comes from its first bytes, never only its name:
+
+| bytes | kind |
+|---|---|
+| `%PDF-` in the first 1 KB | PDF |
+| `PK 03 04` | XLSX (a zip) |
+| `D0 CF 11 E0 A1 B1 1A E1` | XLS (Excel 97–2003) |
+| `<html`, `<table`, `<tr`… near the start, or a `<table` anywhere | an HTML table (many banks save one as `.xls`) |
+| `<?xml` with an Excel 2003 workbook | Excel XML |
+| `<ENVELOPE>`, `<TALLYMESSAGE` | a Tally export: not a statement |
+| PNG, JPEG, GIF, WebP, TIFF signatures | a picture: not a statement |
+| nothing | empty |
+| control characters in more than 10% of the text | binary: not a statement |
+| anything else | text: CSV, TSV, TXT (also a `.xls` holding tab-separated text) |
+
+A file that is not a statement, or is damaged, is named in one plain sentence with one thing to do (`This PDF is
+damaged or incomplete: download it again from net banking.`). Nothing half-read is shown.
+
+**Text encodings.** A BOM decides (UTF-8, UTF-16 LE, UTF-16 BE). Without one, text where every other byte is zero
+is UTF-16 (the zero's side gives the byte order); otherwise valid UTF-8 is UTF-8, and anything else is
+Windows-1252 (what Excel on Windows saves as CSV), decoded by its own table so `€ – — ' ' " "` survive.
+
+**Delimited text.** Records end at a newline outside quotes; fields end at the delimiter outside quotes; `""`
+inside quotes is one `"`, and a quoted field may hold newlines. The delimiter is the one of `,` `;` tab `|` that
+splits the most of the first 60 records into the same number of fields (an Excel `sep=;` first line says it
+outright). The cells stay text, so stage B decides dates and amounts as for any other source.
+
+**HTML tables.** Every table's rows, in document order, make one grid (the account details are often a table
+above the transactions). A cell spanning columns is followed by empty cells; `<br>` is a line break inside the
+cell; entities are decoded; scripts, styles and comments are left out.
+
+**PDF pages turned round.** pdf.js gives each text item a direction. When most of a page's text runs one way by
+whole quarter turns (a landscape table printed sideways on a portrait page, or a page printed upside down), the
+page is turned back so that direction runs left to right, and text running any other way (a stamp across the
+page) is left out. A page of ordinary text is read as it is. A page's `/Rotate` entry does not change the text
+coordinates and needs nothing.
+
+**Scanned pages in a text PDF.** Pages with no text among pages with text are scans whose rows are missing:
+always when they sit between text pages, and at the start or the end only when the reading does not balance (a
+blank last page is common). The reading names them, is never accepted silently, and offers OCR of every page.
+
+**Several files of one account** (chosen or dropped together) are read one by one and joined:
+
+- in date order, whatever order they were chosen in;
+- a row of a later file that an earlier file already has (same date, amounts and balance; counted, so two
+  identical rows stay two) is kept once, and the reading says how many;
+- where one file's closing balance is not the next one's opening, a statement is missing: the rows stay, the
+  first row after the gap does not match the balance, the warning names the two files, and the reading is not
+  accepted silently;
+- files of different accounts (by the last four digits of the account number) are refused in one sentence.
+
+**Several accounts in one file.** The account number printed on each page (`A/c No`, `Account Number`) groups
+consecutive pages (a page without one joins the page before). When there are two or more accounts, the whole
+document does not balance, and each account's pages read on their own, the user chooses one account, or all of
+them one after another. A workbook with one account per sheet works the same way.
 
 ## A. Tokens
 
@@ -109,7 +170,16 @@ rule may close a header or open a footer (stage C).
 **Amounts.** Indian (`1,23,456.78`) or western (`123,456.78`) grouping, or no grouping. The grouping must be
 consistent: the last group has three digits and the others two (Indian) or three (western). So `12,34` is not an
 amount. The sign is −1 for a leading minus, brackets or a `Dr` suffix, +1 for a `Cr` suffix, and 0 when unknown.
-`₹`, `Rs` and `INR` are ignored.
+`₹`, `Rs` and `INR` are ignored, before or after the figure, and a sign or bracket may come before them
+(`-Rs. 632.63`). A foreign currency's code or symbol (`USD`, `EUR`, `$`, `€`, `£`, …) before or after the figure
+is set aside too and kept: the amount is read as printed and never converted. When most of the table's amounts
+carry the same code, or the details say `Currency : USD`, the statement's currency is that code and the review
+shows it in place of ₹.
+
+**Scripts.** For typing, the digits of the Indian scripts (Devanagari, Bengali, Gurmukhi, Gujarati, Oriya, Tamil,
+Telugu, Kannada, Malayalam) count as ASCII digits, and Hindi month names in Devanagari (`अप्रैल`, `फ़रवरी`, with or
+without the nukta) as month names. The token keeps its text as printed, so a narration in any script stays as it
+is; the party name (stage J) comes from its Latin parts.
 
 **Joins on one line.** Before typing, neighbouring tokens that sit close on a line are joined when together
 they form one value:
@@ -571,6 +641,12 @@ and which segment held the name. Other Suspense rows with the same shape are the
 shapes live in `localStorage` (key `stt.shapes.v1`) and can be exported and imported (format `stt-shapes`).
 
 ---
+
+**Rows the arithmetic cannot tell apart.** Two identical rows on one day (the same payment twice) and a
+payment with its same-day reversal are separate rows and separate vouchers: the voucher id includes the
+balance, and without a balance column the second of two identical rows gets its own id. The check against
+what is already in Tally counts rows, so one voucher in Tally marks one row. A row with no amount is shown and
+set to Skip (it makes no voucher). A statement without a balance column is read but stays *unverified*.
 
 ## Limits
 

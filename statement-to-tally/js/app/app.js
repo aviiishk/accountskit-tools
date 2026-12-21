@@ -103,7 +103,9 @@ function mergePerf(list) { for (const x of list || []) PF.add(x.name, x.ms, PF.n
 // ---------- reading files ----------
 // The pdf.js worker is bundled inline above (window.pdfjsWorker), so no worker file is needed.
 
-function msg(t, err) { $('msg').textContent = t; $('msg').className = err ? 'err' : ''; progress(t); }
+function msg(t, err) { $('msg').textContent = t; $('msg').className = err ? 'err' : ''; $('msg').style.whiteSpace = ''; progress(t); }
+// A file that cannot be read: one plain sentence with one thing to do (no general tip under it)
+function plainErr(t) { msg(t, true); $('msg').classList.add('plain'); }
 // UI only: fill the bar from "Reading page X of Y"; hidden for any other message.
 function progress(t) { const m = /page (\d+) of (\d+)/i.exec(t || ''), p = $('prog'); p.hidden = !m; $('cancelRead').hidden = !m; if (m) p.firstElementChild.style.width = (100 * m[1] / m[2]) + '%'; }
 // Cancel a long read or OCR: the worker (or the OCR engine) is stopped; nothing half-read is shown
@@ -112,20 +114,90 @@ let CANCEL = false, OCRW = null, OCRRUN = 0;
 $('cancelRead').onclick = () => { CANCEL = true; OCRRUN++; rwCancel(); msg('Stopped. Choose a file to read it again.'); };
 function toast(t) { const e = $('toast'); e.textContent = t; e.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('show'), 2600); }
 
+// What a file is, by its first bytes (js/core/inputs.js): a ".xls" may be a web page or text, a ".pdf" a picture.
+// Files that are no statement are named in one sentence with one thing to do.
+const NOT_STATEMENT = {
+  empty: 'This file is empty: download the statement again from net banking.',
+  image: 'This is a picture, not a statement file: download the statement from net banking as PDF or Excel and choose that file.',
+  tally: 'This is a Tally export, not a bank statement: open the statement here first, then load this file under "Already in Tally".',
+  binary: 'This file is not a PDF, Excel or CSV statement: download the statement from net banking as PDF, Excel or CSV.'
+};
+async function kindOf(file) { return STT.inputs.sniff(new Uint8Array(await file.slice(0, 4096).arrayBuffer()), file.name).kind; }
+let QUEUE = []; // the other accounts of a file, for "Next account"
+// One file, or several (one account's statements, joined in date order: js/core/inputs.js mergeReadings).
+async function readFiles(files) {
+  files = [...files].filter(Boolean);
+  if (files.length === 1) return readFile(files[0]);
+  if (!files.length) return;
+  CANCEL = false; QUEUE = [];
+  const parts = [];
+  try {
+    for (const [i, f] of files.entries()) {
+      msg(`Reading file ${i + 1} of ${files.length}: ${f.name}…`);
+      const kind = await kindOf(f);
+      if (NOT_STATEMENT[kind]) { plainErr(`${f.name}: ${NOT_STATEMENT[kind]}`); return; }
+      const res = kind === 'pdf' ? await readPdf(f, null, true) : await readSheet(f);
+      if (CANCEL) return;
+      if (res && res.password) { plainErr(`${f.name} is locked with a password: open it on its own first, then the others together.`); return; }
+      if (res && res.noText) { plainErr(`${f.name} is a scanned PDF: read it on its own with OCR, then the others together.`); return; }
+      if (res && res.accounts) { plainErr(`${f.name} holds more than one account: open it on its own to choose one.`); return; }
+      parts.push({ name: f.name, res });
+    }
+  } catch (e) { if (e && e.plain) { plainErr(e.message); return; } console.error(e); msg(e.message || String(e), true); return; }
+  const merged = STT.inputs.mergeReadings(parts);
+  if (merged.error) { plainErr(merged.error); return; }
+  SRC = null; // (Adjust reading works on one file at a time)
+  accept(merged, files.map(f => f.name).join(' + '));
+  activity('Statements joined', `${parts.length} files · ${merged.rows.length} rows` + (merged.dropped ? ` · ${merged.dropped} overlapping kept once` : ''), null, 'file');
+}
+// A file with several accounts: one of them, or all one after another ("Next account").
+function chooseAccount(res, fileName) {
+  const list = res.accounts;
+  const label = a => `Account ending ${STT.inputs.last4(a.account) || '?'} · ${a.res.rows.length} rows · ${dmy(a.res.rows[0].date)} – ${dmy(a.res.rows[a.res.rows.length - 1].date)}`;
+  const m = $('msg');
+  m.className = 'choose'; m.style.whiteSpace = '';
+  m.innerHTML = `This file holds ${list.length} accounts. Choose one, or all of them one after another:<span class="acct-list">${list.map((a, i) => `<button type="button" class="dashed" data-acct="${i}">${esc(label(a))}<\/button>`).join('')}<button type="button" class="pri" data-acct="all">All ${list.length}, one after another<\/button><\/span>`;
+  m.onclick = e => {
+    const b = e.target.closest('[data-acct]'); if (!b) return;
+    m.onclick = null;
+    const pick = b.dataset.acct === 'all' ? list.slice() : [list[+b.dataset.acct]];
+    QUEUE = pick.slice(1).map(a => ({ a, fileName }));
+    openAccount(pick[0], fileName);
+  };
+  m.querySelector('[data-acct]').focus();
+}
+function openAccount(a, fileName) {
+  SRC = null; // (Adjust reading works on a whole file; an account's part of one is read as it is)
+  if (a.parties) seedParties(a.res.rows, a.parties);
+  msg('');
+  start(a.res, `${fileName} (account ending ${STT.inputs.last4(a.account)})`);
+  nextAccountButton();
+}
+function nextAccountButton() {
+  const b = $('nextAcct');
+  b.hidden = !QUEUE.length;
+  if (QUEUE.length) b.textContent = `Next account (ending ${STT.inputs.last4(QUEUE[0].a.account)}) ›`;
+}
+$('nextAcct').onclick = () => { const n = QUEUE.shift(); if (n) openAccount(n.a, n.fileName); };
+
 async function readFile(file, password) {
-  pendingFile = file; CANCEL = false;
+  pendingFile = file; CANCEL = false; QUEUE = []; $('nextAcct').hidden = true;
   PF.reset(); const t0 = PF.now();
-  const name = file.name.toLowerCase();
   msg('Reading ' + file.name + '…');
   try {
+    const kind = await kindOf(file);
+    if (NOT_STATEMENT[kind]) { plainErr(NOT_STATEMENT[kind]); return; }
     let res;
-    if (name.endsWith('.pdf')) res = await readPdf(file, password);
+    if (kind === 'pdf') res = await readPdf(file, password);
     else res = await readSheet(file);
     if (!res || CANCEL) return;
     $('pw').classList.remove('show');
+    if (res.accounts) { chooseAccount(res, file.name); return; }
     accept(res, file.name);
     const tr = PF.now(); requestAnimationFrame(() => setTimeout(() => { PF.add('paint', PF.now() - tr, tr); showPerf(PF.now() - t0); }));
   } catch (e) {
+    // a file that is not what it says, or damaged: one plain sentence
+    if (e && e.plain) { plainErr(e.message); return; }
     // a file the reader understood but could not read (no header) goes to the mapping screen; anything else is a bug
     if (e && e.reason) { if (!openMapping({ reason: e.reason }, file.name, true)) noRows({ reason: e.reason, debug: { header: '', after: [] } }); return; }
     console.error(e);
@@ -209,36 +281,38 @@ function noRows(res) {
 let pdfDoc = null; // the open PDF, kept for OCR
 function passwordAsk(wrong) {
   $('pw').classList.add('show'); $('pwd').focus();
-  msg(wrong ? 'That password did not open the PDF. Try again.' : 'This PDF is locked. Enter its password (often your customer ID or date of birth).', wrong);
+  if (wrong) plainErr('That password did not open the PDF: check it and try again.');
+  else msg('This PDF is locked. Enter its password (often your customer ID or date of birth).');
 }
-async function readPdf(file, password) {
-  const call = rwCall({ op: 'pdf', buf: await file.arrayBuffer(), password, profiles: savedProfiles(), party: partyOpts() }, null, p => msg(`Reading page ${p.page} of ${p.n}…`));
+// quiet: one of several files; a locked or scanned PDF is reported back ({password} / {noText}), not asked about
+async function readPdf(file, password, quiet) {
+  const call = rwCall({ op: 'pdf', buf: await file.arrayBuffer(), password, profiles: savedProfiles(), party: partyOpts() }, null, p => msg(`Reading page ${p.page} of ${p.n}…` + (quiet ? ` (${file.name})` : '')));
   if (call) {
     let d = null;
     try { d = await call; } catch (e) { if (!e.worker) throw e; d = null; }
     if (d) {
       if (d.cancelled) return null;
-      if (d.password) { passwordAsk(d.wrong); return null; }
-      if (d.error) throw new Error(d.error);
-      if (d.noText) { await readPdfHere(file, password, true); return null; }
+      if (d.password) { if (quiet) return { password: true }; passwordAsk(d.wrong); return null; }
+      if (d.error) throw Object.assign(new Error(d.error), { plain: d.plain });
+      if (d.noText) { if (quiet) return { noText: true }; await readPdfHere(file, password, true); return null; }
       mergePerf(d.perf);
       SRC = { kind: 'pdf', pages: d.pages || null, remote: remoteMap() };
       seedParties(d.res.rows, d.parties);
       return d.res;
     }
   }
-  return readPdfHere(file, password);
+  return readPdfHere(file, password, false, quiet);
 }
 // The same on the main thread (no worker), and for OCR, which renders the pages here.
-async function readPdfHere(file, password, scanned) {
+async function readPdfHere(file, password, scanned, quiet) {
   if (!window.pdfjsLib) throw new Error('The PDF reader did not load. Reload the page, or use the Excel/CSV download of the statement.');
   const data = new Uint8Array(await file.arrayBuffer());
   let doc;
   try {
     doc = await PF.timeAsync('pdf open', () => pdfjsLib.getDocument({ data, password: password || undefined, isEvalSupported: false }).promise);
   } catch (e) {
-    if (e && e.name === 'PasswordException') { passwordAsk(!!password); return null; }
-    throw new Error('Could not open this PDF: ' + (e.message || e));
+    if (e && e.name === 'PasswordException') { if (quiet) return { password: true }; passwordAsk(!!password); return null; }
+    throw Object.assign(new Error('This PDF is damaged or incomplete: download it again from net banking.'), { plain: true });
   }
   if (scanned) { pdfDoc = doc; SRC = null; offerOcr(doc.numPages); return null; }
   const pages = [];
@@ -248,9 +322,9 @@ async function readPdfHere(file, password, scanned) {
     pages.push(await PF.timeAsync('pdf.js text', async () => C.itemsFromTextContent((await page.getTextContent()).items)));
     page.cleanup();
   }
-  if (!C.textCount(pages)) { pdfDoc = doc; SRC = null; offerOcr(doc.numPages); return null; }
+  if (!C.textCount(pages)) { if (quiet) return { noText: true }; pdfDoc = doc; SRC = null; offerOcr(doc.numPages); return null; }
   SRC = { kind: 'pdf', pages };
-  return PF.time('reader A–I', () => C.readStatement(SRC.pages, savedProfiles()));
+  return PF.time('reader A–I', () => STT.inputs.readPages(SRC.pages, p => C.readStatement(p, savedProfiles()), C.toLines));
 }
 
 async function readSheet(file) {
@@ -261,7 +335,7 @@ async function readSheet(file) {
     if (d) {
       if (d.cancelled) return null;
       if (d.sheets) SRC = { kind: 'sheet', sheets: d.sheets, remote: remoteMap() };
-      if (d.error) throw Object.assign(new Error(d.error), { reason: d.reason });
+      if (d.error) throw Object.assign(new Error(d.error), { reason: d.reason, plain: d.plain });
       mergePerf(d.perf);
       seedParties(d.res.rows, d.parties);
       return d.res;
@@ -269,7 +343,10 @@ async function readSheet(file) {
   }
   const sheets = C.workbookSheets(XLSX, new Uint8Array(await file.arrayBuffer()), file.name);
   SRC = { kind: 'sheet', sheets };
-  return PF.time('reader A–I', () => C.readSheets(sheets, savedProfiles()));
+  const res = PF.time('reader A–I', () => C.readSheets(sheets, savedProfiles()));
+  const acc = C.accountsOf(sheets, savedProfiles(), res);
+  if (acc) res.accounts = acc;
+  return res;
 }
 
 // ---------- scanned PDFs: OCR with tesseract.js (lib/tesseract, loaded only when asked) ----------
@@ -312,9 +389,10 @@ async function runOcr() {
 // ---------- state ----------
 function start(res, fileName) {
   const groups = prefs.groups || {};
-  S.rows = res.rows.map(r => ({ ...r, ledger: 'Suspense', vtype: '' }));
+  // (a row with no amount is shown, and skipped unless the user picks a voucher type for it)
+  S.rows = res.rows.map(r => ({ ...r, ledger: 'Suspense', vtype: r.debit || r.credit ? '' : 'Skip' }));
   S.opening = res.opening; S.closing = res.closing; S.meta = res.meta || {}; S.fileName = fileName; S.warnings = res.warnings || [];
-  S.read = { score: res.score, strategy: res.strategy, accept: res.accept, reason: res.reason, options: res.options, layout: res.layout, join: res.join, sheet: res.sheet, ocr: !!res.ocr, manual: res.manual || null };
+  S.read = { score: res.score, strategy: res.strategy, accept: res.accept, reason: res.reason, options: res.options, layout: res.layout, join: res.join, sheet: res.sheet, ocr: !!res.ocr, manual: res.manual || null, scannedPages: res.scannedPages || null };
   S.ledgers = { Suspense: { group: 'Suspense A/c', create: true } };
   S.from = S.rows[0].date; S.to = S.rows[S.rows.length - 1].date;
   S.bank = (prefs.banks || {})[S.meta.account] || (S.meta.bank ? S.meta.bank + (S.meta.account ? ' - ' + S.meta.account.slice(-4) : '') : '');
@@ -459,33 +537,46 @@ function renderFigs() {
   const bad = S.rows.filter(r => !r.ok).length;
   const calcClose = S.opening == null ? null : Math.round((S.opening - dr + cr) * 100) / 100;
   const passed = !bad && (calcClose == null || Math.abs(calcClose - S.closing) < 0.01);
+  // (no balance column: nothing to check the rows against)
+  const unverified = S.rows.every(r => r.balance == null);
   const first = S.rows[0].date, last = S.rows[S.rows.length - 1].date;
   const nSus = S.rows.filter(r => (r.ledger || 'Suspense') === 'Suspense').length;
   $('rvTitle').textContent = [m.bank || 'Bank statement', m.account].filter(Boolean).join(' · ');
   $('rvSub').textContent = [m.holder, dmy(first) + ' – ' + dmy(last)].filter(Boolean).join(' · ');
-  const rupee = v => v == null ? '—' : '₹' + fmt(v);
+  // (a foreign-currency account: its code, the amounts as printed, never converted)
+  const cur = m.currency ? m.currency + ' ' : '₹';
+  const rupee = v => v == null ? '—' : cur + fmt(v);
   const items = [
     ['Opening balance', rupee(S.opening), '', 'On ' + dmy(first)],
-    ['Withdrawals', '₹' + fmt(dr), 'dr', `${S.rows.filter(r => r.debit).length} debits`],
-    ['Deposits', '₹' + fmt(cr), 'cr', `${S.rows.filter(r => r.credit).length} credits`],
+    ['Withdrawals', cur + fmt(dr), 'dr', `${S.rows.filter(r => r.debit).length} debits`],
+    ['Deposits', cur + fmt(cr), 'cr', `${S.rows.filter(r => r.credit).length} credits`],
     ['Closing balance', rupee(S.closing), '', 'On ' + dmy(last)],
     ['Transactions', S.rows.length, '', `${S.rows.length - nSus} mapped · ${nSus} in Suspense`],
-    ['Balance check', passed ? 'Passed' : bad ? `${bad} mismatch${bad === 1 ? '' : 'es'}` : 'Closing differs', passed ? 'cr' : 'dr', passed ? 'Every row matches the statement' : 'Fix before exporting']
+    unverified ? ['Balance check', 'Unverified', '', 'No balance column to check against']
+      : ['Balance check', passed ? 'Passed' : bad ? `${bad} mismatch${bad === 1 ? '' : 'es'}` : 'Closing differs', passed ? 'cr' : 'dr', passed ? 'Every row matches the statement' : 'Fix before exporting']
   ];
   const bb = $('balBadge');
-  bb.className = 'score ' + (passed ? 'green' : 'red');
-  bb.textContent = passed ? `✓ Balanced: ${S.rows.length} of ${S.rows.length} rows match` : bad ? `${bad} of ${S.rows.length} rows do not match` : 'Closing balance differs';
+  bb.className = 'score ' + (unverified ? 'amber' : passed ? 'green' : 'red');
+  bb.textContent = unverified ? 'Unverified: no balance column' : passed ? `✓ Balanced: ${S.rows.length} of ${S.rows.length} rows match` : bad ? `${bad} of ${S.rows.length} rows do not match` : 'Closing balance differs';
   $('figs').innerHTML = items.map(([k, v, c, cap]) => `<div class="stat"><small>${k}<\/small><strong class="${c}">${esc(v)}<\/strong><span class="cap">${esc(cap)}<\/span><\/div>`).join('');
   const ch = $('check');
   // OCR can misread a name or a narration even when every balance adds up.
   const ocr = S.read && S.read.ocr ? ' Read with OCR: check every row against the statement before export.' : '';
-  if (passed) {
-    ch.className = 'good'; ch.textContent = `Balance check passed: opening ₹${fmt(S.opening)} − withdrawals + deposits = closing ₹${fmt(S.closing)}. All ${S.rows.length} rows match the statement.` + ocr + (S.autoNote ? ' ' + S.autoNote : '');
+  // what else the reading needs said: a foreign currency, rows with no amount, scanned pages
+  const notes = (m.currency ? ` Amounts are in ${m.currency} as printed; nothing is converted.` : '')
+    + (S.rows.some(r => !r.debit && !r.credit) ? ` ${S.rows.filter(r => !r.debit && !r.credit).length} row(s) with no amount are shown and set to Skip.` : '')
+    + (S.read && S.read.scannedPages ? ' ' + (S.warnings.find(w => /scanned images/.test(w)) || '') : '');
+  if (unverified) {
+    ch.className = 'warn'; ch.textContent = `No balance column: the ${S.rows.length} rows could not be checked against a running balance, so check the amounts against the statement before export.` + ocr + notes + (S.autoNote ? ' ' + S.autoNote : '');
+  } else if (passed) {
+    ch.className = 'good'; ch.textContent = `Balance check passed: opening ${cur}${fmt(S.opening)} − withdrawals + deposits = closing ${cur}${fmt(S.closing)}. All ${S.rows.length} rows match the statement.` + ocr + notes + (S.autoNote ? ' ' + S.autoNote : '');
   } else if (ocr) {
-    ch.className = 'bad'; ch.textContent = `${bad} row(s) do not match the statement balance (highlighted).` + ocr;
+    ch.className = 'bad'; ch.textContent = `${bad} row(s) do not match the statement balance (highlighted).` + ocr + notes;
   } else {
-    ch.className = 'bad'; ch.textContent = `${bad} row(s) do not match the statement balance (highlighted). Pick "Balance mismatches" to see them and fix the amounts before exporting.` + (S.warnings || []).filter(w => !/running balance/.test(w)).map(w => ' ' + w).join('');
+    ch.className = 'bad'; ch.textContent = `${bad} row(s) do not match the statement balance (highlighted). Pick "Balance mismatches" to see them and fix the amounts before exporting.` + (S.warnings || []).filter(w => !/running balance|scanned images/.test(w)).map(w => ' ' + w).join('') + notes;
   }
+  // pages of a text PDF that are scans: OCR every page
+  if (S.read && S.read.scannedPages && pendingFile) ch.insertAdjacentHTML('beforeend', ' <button type="button" class="linkbtn" id="ocrAll">Read every page with OCR<\/button>');
   // a reading below 100% may be the reader's fault, not the statement's
   if (!passed && SRC) ch.insertAdjacentHTML('beforeend', ' <button type="button" class="linkbtn" id="adjust2">Adjust reading<\/button>');
   $('adjust').hidden = !SRC;
@@ -832,10 +923,10 @@ $('tallyPick').onclick = () => $('tallyFile').click();
 $('pick').onclick = e => { e.stopPropagation(); $('file').click(); };
 $('zone').onclick = e => { if (!e.target.closest('button,input,form')) $('file').click(); };
 $('zone').onkeydown = e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === $('zone')) { e.preventDefault(); $('file').click(); } };
-$('file').onchange = () => { const f = $('file').files[0]; if (f) readFile(f); $('file').value = ''; };
+$('file').onchange = () => { const f = [...$('file').files]; if (f.length) readFiles(f); $('file').value = ''; };
 ['dragenter', 'dragover'].forEach(t => $('zone').addEventListener(t, e => { e.preventDefault(); $('zone').classList.add('over'); }));
 ['dragleave', 'drop'].forEach(t => $('zone').addEventListener(t, e => { e.preventDefault(); $('zone').classList.remove('over'); }));
-$('zone').addEventListener('drop', e => { const f = e.dataTransfer.files[0]; if (f) readFile(f); });
+$('zone').addEventListener('drop', e => { const f = [...e.dataTransfer.files]; if (f.length) readFiles(f); });
 $('pw').onsubmit = e => { e.preventDefault(); if (pendingFile) readFile(pendingFile, $('pwd').value); };
 $('back').onclick = () => { $('review').classList.remove('show'); $('drop').style.display = ''; $('banks').style.display = ''; step(1); S.rows = []; snapshot(); };
 // working in the export panel is the Export step
@@ -855,7 +946,14 @@ async function adjust() {
   openMapping(null, S.fileName, false);
 }
 $('adjust').onclick = adjust;
-$('check').addEventListener('click', e => { if (e.target.id === 'adjust2') adjust(); });
+$('check').addEventListener('click', e => { if (e.target.id === 'adjust2') adjust(); if (e.target.id === 'ocrAll') ocrAll(); });
+// a text PDF with scanned pages: every page through OCR (the reading starts again from the upload screen)
+async function ocrAll() {
+  const f = pendingFile; if (!f) return;
+  $('back').click();
+  try { await readPdfHere(f, $('pwd').value || null, true); await runOcr(); }
+  catch (e) { console.error(e); msg('OCR failed: ' + (e.message || e) + '. OCR needs the page served over http (for example Live Server), not opened as a file.', true); }
+}
 $('all').onchange = () => { const v = $('all').checked; visible().forEach(r => r._sel = v); renderRows(); };
 
 const rowOf = el => S.rows[+el.closest('tr').dataset.id - 1];

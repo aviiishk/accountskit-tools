@@ -4,9 +4,9 @@
    confidence. Only the mapping screen's view differs: it shows the cells as a table and the header is picked
    by row number. */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./normalise.js'), require('./tokens.js'), require('./layout.js'), require('./solve.js'));
-  else (root.STT = root.STT || {}).sheets = factory(root.STT.normalise, root.STT.tokens, root.STT.layout, root.STT.solve);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (N, K, Y, R) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./normalise.js'), require('./tokens.js'), require('./layout.js'), require('./solve.js'), require('./inputs.js'));
+  else (root.STT = root.STT || {}).sheets = factory(root.STT.normalise, root.STT.tokens, root.STT.layout, root.STT.solve, root.STT.inputs);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (N, K, Y, R, IN) {
   'use strict';
   const { norm } = N;
 
@@ -15,9 +15,20 @@
   // once for the whole statement).
   // Excel dates are read as their serial numbers and turned into the calendar day here: SheetJS's own Date objects
   // carry the time zone offset (in India 18 Aug 00:00 can come back as 17 Aug 23:59:59).
+  // What the file is comes from its bytes, not its name: a ".xls" that is really a web page or tab-separated text
+  // is read as such; text in any of the usual encodings, with any of the usual delimiters (js/core/inputs.js).
   function workbookSheets(XLSX, data, fileName) {
-    const text = /\.(csv|txt)$/i.test(fileName || '');
-    const wb = XLSX.read(data, { type: 'array', cellDates: false, cellNF: true, raw: text, dense: false });
+    const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+    const kind = IN.sniff(bytes.subarray(0, 4096), fileName).kind;
+    const fail = (msg, reason) => { const e = new Error(msg); e.reason = reason; e.plain = true; throw e; };
+    if (kind === 'empty') fail('This file is empty: download the statement again from net banking.', 'Empty file');
+    if (kind === 'text') return [{ name: 'Sheet1', grid: IN.parseDelimited(IN.decodeText(bytes).text).grid, merges: [] }];
+    if (kind === 'html') return [{ name: 'Sheet1', grid: IN.htmlGrid(IN.decodeText(bytes).text), merges: [] }];
+    if (kind !== 'xlsx' && kind !== 'xls' && kind !== 'xmlsheet') fail('This file is not a PDF, Excel or CSV statement: download the statement from net banking as PDF, Excel or CSV.', 'Not a statement file');
+    let wb;
+    try { wb = XLSX.read(bytes, { type: 'array', cellDates: false, cellNF: true, dense: false }); }
+    catch (e) { fail('This Excel file is damaged or not a spreadsheet: download it again from net banking.', 'Damaged file'); }
+    if (kind === 'xlsx' && !(wb.SheetNames || []).length) fail('This Excel file is damaged or not a spreadsheet: download it again from net banking.', 'Damaged file');
     return wb.SheetNames.map(name => {
       const ws = wb.Sheets[name];
       const grid = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '' });
@@ -81,6 +92,18 @@
     return best;
   }
 
+  // A workbook with one account per sheet: two or more sheets that read with rows, for different accounts (by
+  // the last four digits) → [{account, sheet, res}], else null.
+  function accountsOf(sheets, profile, best) {
+    if (sheets.length < 2) return null;
+    const out = [];
+    for (const s of sheets) {
+      let res = null;
+      try { res = readSheets([s], profile); } catch (e) { continue; }
+      if (res.rows.length && res.meta && res.meta.account) out.push({ account: res.meta.account, sheet: s.name, res });
+    }
+    return new Set(out.map(o => IN.last4(o.account))).size >= 2 ? out : null;
+  }
   const cellText = c => (c instanceof Date ? `${String(c.getDate()).padStart(2, '0')}/${String(c.getMonth() + 1).padStart(2, '0')}/${c.getFullYear()}` : norm(c));
   // For the mapping screen: the first n rows as text, the header row the reader uses, and each column as the
   // reader sees it ({index, key, label, type}). sheet: opts.sheet, else the sheet the reader reads best.
@@ -102,5 +125,5 @@
     return { sheet: s.name, sheets: sheets.map(x => x.name), rows, headerRow, cols };
   }
 
-  return { workbookSheets, readSheets, previewSheet, tokensOf };
+  return { workbookSheets, readSheets, previewSheet, tokensOf, accountsOf };
 });

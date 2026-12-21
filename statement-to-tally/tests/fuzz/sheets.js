@@ -4,7 +4,10 @@
 // numbers or as text with grouping; money as debit/credit columns, amount + Dr/Cr column, signed amount, amount
 // with a Dr/Cr suffix or one unsigned amount; known, unknown or no header (one or two header rows); title rows;
 // opening, closing and total rows; narrations in one cell, as lines inside the cell or carried on to the next rows;
-// newest first.
+// newest first. And the file itself (Part 7), on the CSV side, from a stream of its own: CSV, Excel 97–2003, or a
+// ".xls" that is an HTML table or tab-separated text; delimiters , ; tab |; UTF-8 (with or without a BOM),
+// UTF-16 LE/BE or Windows-1252; amounts with ₹, Rs. or a foreign code before or after them; Devanagari digits;
+// Hindi month names.
 const XLSX = require('xlsx');
 const SH = require('../../js/core/sheets.js');
 
@@ -76,16 +79,32 @@ function makeSheet(truth, seed) {
   const closingRow = hasBal && P.closingRow && !P.newestFirst;
   const totalRow = scheme === 'a' && P.totalRow && !P.newestFirst;
 
+  // the file's own variants (CSV side only; a stream of their own so the statement above stays the same)
+  const rv = rng(seed * 31 + 17);
+  const F = xlsx ? { format: 'xlsx' } : {
+    format: rv.pick(['csv', 'csv', 'csv', 'biff8', 'html', 'tsv']),
+    delim: rv.pick([',', ',', ';', '\t', '|']),
+    encoding: rv.pick(['utf8', 'utf8', 'utf8bom', 'utf16le', 'utf16be', 'cp1252']),
+    cur: rv.pick([null, null, null, null, '₹pre', '₹post', 'Rs', 'USDpre', 'USDpost']),
+    devanagari: rv() < 0.06, hindiMonths: rv() < 0.15
+  };
+  const DEV = s => String(s).replace(/\d/g, c => String.fromCharCode(0x0966 + +c));
+  const withCur = s => !F.cur ? s : F.cur === '₹pre' ? '₹' + s : F.cur === '₹post' ? s + ' ₹' : F.cur === 'Rs' ? 'Rs. ' + s : F.cur === 'USDpre' ? 'USD ' + s : s + ' USD';
   const amountCell = (v, sign, suffix) => {
     if (numbers && !suffix) return sign < 0 ? -v : v;
     let s = group(v, P.grouping);
+    if (!xlsx && F.cur && !suffix) s = withCur(s);
     if (sign < 0) s = '-' + s;
+    if (!xlsx && F.devanagari) s = DEV(s);
     return suffix ? s + ' ' + suffix : s;
   };
   const dateCell = iso => {
     if (dateKind === 'date') { const [y, m, d] = iso.split('-').map(Number); return new Date(y, m - 1, d); }
     if (dateKind === 'serial') { const [y, m, d] = iso.split('-').map(Number); return Math.round((Date.UTC(y, m - 1, d) - Date.UTC(1899, 11, 30)) / 864e5); }
-    return dateText(iso, P.dateFmt);
+    let s = dateText(iso, P.dateFmt);
+    if (!xlsx && F.hindiMonths) s = s.replace(/Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec/, m => HINDI[MON.indexOf(m)]);
+    if (!xlsx && F.devanagari) s = DEV(s);
+    return s;
   };
   const ix = c => cols.indexOf(c);
   const blank = () => cols.map(() => '');
@@ -142,15 +161,39 @@ function makeSheet(truth, seed) {
     if (xlsx) ws['!merges'] = merges;
   }
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Statement');
-  const name = `fz-${seed}.${xlsx ? 'xlsx' : 'csv'}`;
-  const data = xlsx ? new Uint8Array(XLSX.write(wb, { type: 'array', bookType: 'xlsx' })) : new Uint8Array(Buffer.from(XLSX.utils.sheet_to_csv(ws), 'utf8'));
+  const name = `fz-${seed}.${xlsx ? 'xlsx' : F.format === 'csv' ? 'csv' : 'xls'}`;
+  const data = xlsx ? new Uint8Array(XLSX.write(wb, { type: 'array', bookType: 'xlsx' })) : fileOf(aoa, wb, F);
   // the truth as the sheet holds it: whole narrations; the first sign is known when an opening row is printed
   const want = Object.assign({}, truth, {
     rows: truth.rows,
     firstSignUnknown: hasBal && scheme === 'e' && !openingRow,
-    sheet: { xlsx, dateKind, numbers, narrKind, header, title, openingRow, closingRow, totalRow, cols }
+    sheet: { xlsx, dateKind, numbers, narrKind, header, title, openingRow, closingRow, totalRow, cols, file: F }
   });
   return { name, data, truth: want };
+}
+
+const HINDI = ['जनवरी', 'फ़रवरी', 'मार्च', 'अप्रैल', 'मई', 'जून', 'जुलाई', 'अगस्त', 'सितंबर', 'अक्टूबर', 'नवंबर', 'दिसंबर'];
+const CP1252 = { '€': 0x80, '–': 0x96, '—': 0x97, '‘': 0x91, '’': 0x92, '“': 0x93, '”': 0x94 };
+// the rows as the file's bytes: CSV with its delimiter and encoding, Excel 97–2003, or a ".xls" holding HTML or TSV
+function fileOf(aoa, wb, F) {
+  if (F.format === 'biff8') return new Uint8Array(XLSX.write(wb, { type: 'array', bookType: 'biff8' }));
+  const cell = v => (v == null ? '' : String(v));
+  if (F.format === 'html') {
+    const e = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\n/g, '<br>');
+    return new Uint8Array(Buffer.from('<html><head><meta charset="utf-8"></head><body><table border="1">' + aoa.map(r => '<tr>' + (r || []).map(v => `<td>${e(cell(v))}</td>`).join('') + '</tr>').join('\n') + '</table></body></html>', 'utf8'));
+  }
+  const d = F.format === 'tsv' ? '\t' : F.delim;
+  const q = s => (/["\r\n]/.test(s) || s.includes(d) ? '"' + s.replace(/"/g, '""') + '"' : s);
+  const text = aoa.map(r => (r || []).map(v => q(cell(v))).join(d)).join('\r\n') + '\r\n';
+  // (Windows-1252 cannot hold Devanagari: such a file stays UTF-8)
+  const enc = F.encoding === 'cp1252' && /[^\x00-\xff€–—‘’“”]/.test(text) ? 'utf8' : F.encoding;
+  if (enc === 'utf8') return new Uint8Array(Buffer.from(text, 'utf8'));
+  if (enc === 'utf8bom') return new Uint8Array(Buffer.concat([Buffer.from([0xEF, 0xBB, 0xBF]), Buffer.from(text, 'utf8')]));
+  if (enc === 'cp1252') return Uint8Array.from([...text].map(c => CP1252[c] || c.charCodeAt(0)));
+  const le = Buffer.from(text, 'utf16le');
+  if (enc === 'utf16le') return new Uint8Array(Buffer.concat([Buffer.from([0xFF, 0xFE]), le]));
+  const be = Buffer.alloc(le.length); for (let i = 0; i < le.length; i += 2) { be[i] = le[i + 1]; be[i + 1] = le[i]; }
+  return new Uint8Array(Buffer.concat([Buffer.from([0xFE, 0xFF]), be]));
 }
 
 function readSheet(made) {

@@ -11,19 +11,33 @@
   const { norm, MONTHS, pad } = N;
 
   // ---------- Stage A: text clean-up for typing (the token keeps its text as printed) ----------
-  // Unicode minus and dashes → "-", non-breaking and thin spaces → " ", full-width digits → ASCII, zero-width gone.
+  // Unicode minus and dashes → "-", non-breaking and thin spaces → " ", full-width and Indic digits (Devanagari,
+  // Bengali, Gurmukhi, Gujarati, Oriya, Tamil, Telugu, Kannada, Malayalam: each script's ten digits in a row) →
+  // ASCII, zero-width gone.
+  const INDIC_ZERO = [0x0966, 0x09E6, 0x0A66, 0x0AE6, 0x0B66, 0x0BE6, 0x0C66, 0x0CE6, 0x0D66];
+  const INDIC_DIGIT = /[\u0966-\u096F\u09E6-\u09EF\u0A66-\u0A6F\u0AE6-\u0AEF\u0B66-\u0B6F\u0BE6-\u0BEF\u0C66-\u0C6F\u0CE6-\u0CEF\u0D66-\u0D6F]/g;
+  const indicDigit = c => { const n = c.charCodeAt(0); const z = INDIC_ZERO.find(b => n >= b && n <= b + 9); return String.fromCharCode(48 + n - z); };
   function typingText(s) {
     return norm(String(s == null ? '' : s)
       .replace(/[\u2212\u2012\u2013\u2014\u2015\uFE63\uFF0D]/g, '-')
       .replace(/[\u00A0\u2007\u202F\u2009\u200A\u2002\u2003]/g, ' ')
       .replace(/[\uFF10-\uFF19]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFF10 + 48))
+      .replace(INDIC_DIGIT, indicDigit)
       .replace(/[\u200B-\u200D\uFEFF]/g, ''));
   }
 
   // ---------- Stage B: what a token's text is, without context ----------
   // Hindi transliterations of month names (as printed on some statements) next to the English ones.
+  // And the Hindi names in Devanagari (whole words only: the nukta is dropped, so फ़रवरी and फरवरी are one).
   const MONTH_WORDS = Object.assign({}, MONTHS, { janvari: 1, farvari: 2, march: 3, maarch: 3, aprail: 4, mai: 5, june: 6, joon: 6, july: 7, julai: 7, agast: 8, sitambar: 9, aktubar: 10, navambar: 11, disambar: 12 });
-  const monthOf = w => { const s = String(w).toLowerCase(); return MONTH_WORDS[s] || MONTH_WORDS[s.slice(0, 4)] || MONTH_WORDS[s.slice(0, 3)] || 0; };
+  const HINDI_MONTHS = { 'जनवरी': 1, 'जन': 1, 'फरवरी': 2, 'फर': 2, 'मार्च': 3, 'अप्रैल': 4, 'अप्रेल': 4, 'मई': 5, 'जून': 6, 'जुलाई': 7, 'अगस्त': 8, 'सितंबर': 9, 'सितम्बर': 9, 'अक्टूबर': 10, 'अक्तूबर': 10, 'नवंबर': 11, 'नवम्बर': 11, 'दिसंबर': 12, 'दिसम्बर': 12 };
+  const monthOf = w => {
+    const s = String(w).toLowerCase();
+    if (/[\u0900-\u097F]/.test(s)) return HINDI_MONTHS[s.replace(/\u093C/g, '')] || 0;
+    return MONTH_WORDS[s] || MONTH_WORDS[s.slice(0, 4)] || MONTH_WORDS[s.slice(0, 3)] || 0;
+  };
+  // a month word: Latin letters, or Devanagari (with its vowel signs)
+  const MW = '[A-Za-z]{3,9}|[\\u0900-\\u097F]{2,9}';
   const TIME = /(?:\s*[T ]\s*|\s+)(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?\s*(am|pm)?$/i;
   const DAYS = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
   const leap = y => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
@@ -32,6 +46,8 @@
   const THIS_YEAR = new Date().getFullYear();
   const fullYear = y => (y < 100 ? (2000 + y <= THIS_YEAR + 1 ? 2000 + y : 1900 + y) : y);
 
+  const DMY_NAMED = new RegExp('^(\\d{1,2})[-\\/. ]?(' + MW + ')\\.?[-\\/. ]*(\\d{2}|\\d{4})$');
+  const MDY_NAMED = new RegExp('^(' + MW + ')\\.?[-\\/. ](\\d{1,2})[-\\/. ]+(\\d{2}|\\d{4})$');
   // Date parts, not yet ordered: { a, b, y, fixed } where fixed means the order is known (named month or ISO):
   // then a is the day and b the month. Otherwise a/b are the first and second numbers ("02/09/2026").
   function dateParts(s) {
@@ -42,8 +58,8 @@
     let m;
     if ((m = t.match(/^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})$/))) return { a: +m[3], b: +m[2], y: +m[1], fixed: true, time };
     if ((m = t.match(/^(\d{1,2})[-\/. ](\d{1,2})[-\/. ](\d{2}|\d{4})$/))) return { a: +m[1], b: +m[2], y: fullYear(+m[3]), fixed: false, time };
-    if ((m = t.match(/^(\d{1,2})[-\/. ]?([A-Za-z]{3,9})\.?[-\/. ]*(\d{2}|\d{4})$/)) && monthOf(m[2])) return { a: +m[1], b: monthOf(m[2]), y: fullYear(+m[3]), fixed: true, time };
-    if ((m = t.match(/^([A-Za-z]{3,9})\.?[-\/. ](\d{1,2})[-\/. ]+(\d{2}|\d{4})$/)) && monthOf(m[1])) return { a: +m[2], b: monthOf(m[1]), y: fullYear(+m[3]), fixed: true, time };
+    if ((m = t.match(DMY_NAMED)) && monthOf(m[2])) return { a: +m[1], b: monthOf(m[2]), y: fullYear(+m[3]), fixed: true, time };
+    if ((m = t.match(MDY_NAMED)) && monthOf(m[1])) return { a: +m[2], b: monthOf(m[1]), y: fullYear(+m[3]), fixed: true, time };
     return null;
   }
   // ISO date from parts in day/month order 'dmy' or 'mdy'; null when impossible.
@@ -65,13 +81,24 @@
   // Amount: {value, sign, dec}. sign -1 for a minus, brackets or a Dr suffix; +1 for a Cr suffix; 0 unknown.
   // dec: digits after the decimal point (-1 for none). Indian (1,23,456.78) or western (123,456.78) grouping or none;
   // "₹", "Rs", "INR". Grouping must be consistent, so "12,34" (a cut number) is not an amount.
+  // A foreign currency's code or symbol before or after the figure ("USD 1,234.00", "1,234.00 $") is set aside
+  // too, and kept as cur: the amount is read as printed, never converted.
+  const FX = 'USD|EUR|GBP|AED|SGD|AUD|CAD|JPY|CHF|HKD|SAR|QAR|KWD|OMR|BHD|NZD|US\\$|\\$|€|£|¥';
+  const FX_BEFORE = new RegExp('^(' + FX + ')\\s*(?=[-(\\d])', 'i'), FX_AFTER = new RegExp('(?<=[\\d.)])\\s*(' + FX + ')$', 'i');
+  const FX_CODE = { '$': 'USD', 'US$': 'USD', '€': 'EUR', '£': 'GBP', '¥': 'JPY' };
   function amountOf(s) {
     let t = typingText(s);
     if (!t) return null;
     let sign = 0;
     const suf = t.match(/(?<![A-Za-z])\(?\s*(dr|cr|db|debit|credit)\.?\s*\)?$/i);
     if (suf && suf.index > 0) { sign = /^d/i.test(suf[1]) ? -1 : 1; t = t.slice(0, suf.index).trim(); }
-    t = t.replace(/^(?:INR|Rs\.?|₹)\s*|\s*(?:INR|Rs\.?|₹)$/gi, '').replace(/\s+/g, '');
+    // (a sign or a bracket may come before the currency: "-Rs. 632.63", "(₹1,234.00)", "-USD 12.00")
+    t = t.replace(/^([-(]?)\s*(?:INR|Rs\.?|₹)\s*/i, '$1').replace(/\s*(?:INR|Rs\.?|₹)$/i, '');
+    let cur;
+    const lead = (t.match(/^[-(]/) || [''])[0], body = t.slice(lead.length);
+    const fx = body.match(FX_BEFORE) || t.match(FX_AFTER);
+    if (fx) { cur = FX_CODE[fx[1].toUpperCase()] || fx[1].toUpperCase(); t = fx.index === 0 && body.match(FX_BEFORE) ? lead + body.slice(fx[0].length) : t.replace(fx[0], ''); }
+    t = t.replace(/\s+/g, '');
     let neg = false;
     if (/^\(.*\)$/.test(t)) { neg = true; t = t.slice(1, -1); }
     if (/^-/.test(t)) { neg = true; t = t.slice(1); }
@@ -87,7 +114,9 @@
       if (!g.slice(1, -1).every(x => x.length === 2) && !g.slice(1, -1).every(x => x.length === 3)) return null;
     }
     if (neg) sign = -1;
-    return { value: +(int.replace(/,/g, '') + (m[2] ? '.' + m[2] : '')), sign, dec: m[2] ? m[2].length : -1, grouped: int.includes(',') };
+    const out = { value: +(int.replace(/,/g, '') + (m[2] ? '.' + m[2] : '')), sign, dec: m[2] ? m[2].length : -1, grouped: int.includes(',') };
+    if (cur) out.cur = cur;
+    return out;
   }
 
   // The kind of a token, without context (Stage B):

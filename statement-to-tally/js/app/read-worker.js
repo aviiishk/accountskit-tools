@@ -17,7 +17,9 @@
    worker already turns page n into typed tokens (stages A–B). pdf.js asks window.location whether its worker
    script is same-origin: a worker has no window, so it is given one that holds only the location. */
 importScripts('../../lib/pdf.min.js', '../core/perf.js', '../core/normalise.js', '../core/pdf-lines.js', '../core/data.js',
-  '../core/tokens.js', '../core/layout.js', '../core/meta.js', '../core/profiles.js', '../core/solve.js', '../core/sheets.js', '../core/party.js');
+  '../core/tokens.js', '../core/layout.js', '../core/meta.js', '../core/profiles.js', '../core/solve.js', '../core/inputs.js', '../core/sheets.js', '../core/party.js');
+// (pdf.js names a file that is not a PDF, or is cut short, in its own words: the page says it plainly)
+const DAMAGED = 'This PDF is damaged or incomplete: download it again from net banking.';
 
 const STT = self.STT, PF = STT.perf;
 let lastPages = null, lastSheets = null;
@@ -44,7 +46,7 @@ async function readPdf(m) {
     doc = await PF.timeAsync('pdf open', () => pdfjsLib.getDocument({ data: new Uint8Array(m.buf), password: m.password || undefined, isEvalSupported: false, worker: pdfWorker() }).promise);
   } catch (e) {
     if (e && e.name === 'PasswordException') return postMessage({ id: m.id, password: true, wrong: !!m.password });
-    return postMessage({ id: m.id, error: 'Could not open this PDF: ' + (e && e.message || e) + '. The file may be damaged or incomplete: download it again from net banking.' });
+    return postMessage({ id: m.id, error: DAMAGED, plain: true });
   }
   const numPages = doc.numPages;
   const text = p => doc.getPage(p).then(async page => { const tc = await page.getTextContent(); page.cleanup(); return tc.items; });
@@ -67,17 +69,24 @@ async function readPdf(m) {
   lastPages = pages; lastSheets = null;
   STT.solve.primeTokens(pages, toks);
   STT.layout.primeTyped(toks, typed);
-  const res = PF.time('reader A–I', () => STT.solve.readStatement(pages, m.profiles || null));
+  const res = PF.time('reader A–I', () => STT.inputs.readPages(pages, p => STT.solve.readStatement(p, m.profiles || null), STT.pdfLines.toLines));
+  // (each account's own reading, with its party names; the page shows a choice)
+  if (res.accounts) for (const a of res.accounts) { a.parties = parties(a.res.rows, m.party); delete a.res.model; }
   done(m.id, res, m.party, true);
 }
 
 function readSheet(m) {
   if (!self.XLSX) PF.time('xlsx load', () => importScripts('../../lib/xlsx.full.min.js'));
-  const sheets = PF.time('sheet parse', () => STT.sheets.workbookSheets(self.XLSX, new Uint8Array(m.buf), m.name));
+  let sheets;
+  try { sheets = PF.time('sheet parse', () => STT.sheets.workbookSheets(self.XLSX, new Uint8Array(m.buf), m.name)); }
+  catch (e) { return postMessage({ id: m.id, error: e.message || String(e), reason: e.reason, plain: !!e.plain }); }
   lastSheets = sheets; lastPages = null;
   let res;
   try { res = PF.time('reader A–I', () => STT.sheets.readSheets(sheets, m.profiles || null)); }
   catch (e) { return postMessage({ id: m.id, error: e.message || String(e), reason: e.reason, sheets }); }
+  // (a workbook with one account per sheet)
+  const acc = STT.sheets.accountsOf(sheets, m.profiles || null, res);
+  if (acc) { res.accounts = acc; for (const a of acc) { a.parties = parties(a.res.rows, m.party); delete a.res.model; } }
   const p = PF.time('J party', () => parties(res.rows, m.party));
   delete res.model;
   postMessage({ id: m.id, ok: true, res, parties: p, perf: PF.summary(), sheets });
@@ -113,6 +122,6 @@ onmessage = async e => {
     else if (m.op === 'map') preview(m);
     else if (m.op === 'pages') postMessage({ id: m.id, ok: true, pages: lastPages });
   } catch (x) {
-    postMessage({ id: m.id, error: (x && x.message) || String(x), reason: x && x.reason });
+    postMessage({ id: m.id, error: (x && x.message) || String(x), reason: x && x.reason, plain: !!(x && x.plain) });
   }
 };

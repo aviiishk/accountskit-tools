@@ -43,10 +43,10 @@
   <div class="zone" id="zone" tabindex="0" role="button" aria-label="Choose a statement file">
     <span class="tile" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24"><path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4"/><path d="M12 17v-6M9.5 13.5L12 11l2.5 2.5"/></svg></span>
     <h2>Drop your statement here</h2>
-    <p>PDF, XLSX, XLS or CSV · the file never leaves your browser</p>
+    <p>PDF, XLSX, XLS or CSV · several files of one account are joined · nothing leaves your browser</p>
     <div class="fmts" aria-label="Supported formats"><span>PDF</span><span>XLSX</span><span>XLS</span><span>CSV</span></div>
     <button class="pri" id="pick" type="button">Choose file</button>
-    <input type="file" id="file" accept=".pdf,.xlsx,.xls,.csv,.txt" hidden>
+    <input type="file" id="file" accept=".pdf,.xlsx,.xls,.csv,.txt,.tsv,.htm,.html,.xml" multiple hidden>
     <form id="pw"><label for="pwd">This PDF is locked</label><div class="pw-row"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><input id="pwd" type="password" placeholder="PDF password" autocomplete="off"><button class="pri" type="submit">Open</button></div><small>Often your customer ID or date of birth. It's used only to open the file here.</small></form>
     <div class="prog-row"><div class="prog" id="prog" hidden><i></i></div><button type="button" class="linkbtn" id="cancelRead" hidden>Cancel</button></div>
     <div id="msg" role="status" aria-live="polite"></div>
@@ -60,6 +60,7 @@
     <div class="grow"><h1 id="rvTitle">Statement</h1><p class="sub"><span id="rvSub"></span> <span id="fname"></span></p></div>
     <span id="balBadge" class="score" role="status" aria-live="polite"></span>
     <button id="adjust" type="button" title="Change how the statement is read: header row, columns, wrapped narration">Adjust reading</button>
+    <button id="nextAcct" type="button" class="pri" hidden>Next account</button>
   </div>
   <div class="figs" id="figs"></div>
   <div id="check" role="status"></div>
@@ -193,6 +194,7 @@
 <script src="js/core/meta.js"></script>
 <script src="js/core/profiles.js"></script>
 <script src="js/core/solve.js"></script>
+<script src="js/core/inputs.js"></script>
 <script src="js/core/sheets.js"></script>
 <script src="js/core/party.js"></script>
 <script src="js/core/tally-import.js"></script>

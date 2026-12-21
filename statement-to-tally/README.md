@@ -7,7 +7,16 @@ entirely in the browser. All libraries are bundled in `lib/` and nothing is uplo
 
 1. **Open `index.html`.** Serve the folder (for example with VS Code Live Server) or open the file directly.
    Opening it from disk works for everything except OCR.
-2. **Upload** a statement. A locked PDF asks for its password.
+2. **Upload** a statement. A locked PDF asks for its password. What the file is comes from its content, so
+   these all work:
+   - PDF: text, fragmented text, scanned (OCR), landscape or printed sideways, locked, hundreds of pages
+     (progress and Cancel);
+   - Excel `.xlsx` and `.xls`, and the `.xls` files that are really web pages or tab-separated text;
+   - CSV and TXT with any of `,` `;` tab `|`, in UTF-8 (with or without BOM), UTF-16 or Windows-1252.
+
+   Choose several files of one account to join them (in date order, overlaps kept once, a missing statement
+   named). A file with several accounts asks which one, or all of them one after another. A file that cannot be
+   read says why in one sentence.
 3. **Review.**
    - The summary strip shows the opening and closing balances, with a balance badge
      (`✓ Balanced: N of N rows match`).
@@ -103,5 +112,9 @@ npm run fuzz -- --n 5000     # a longer fuzz run (PDF and spreadsheet)
 - **OCR.** A scanned statement is only as good as its OCR. Rows that don't balance are flagged, and an OCR
   reading always asks you to check every row.
 - **No balance column.** A statement without one cannot be checked row by row, so it is marked *unverified*.
+- **Several accounts stacked in one sheet** (not one per sheet or per page) are read as one statement; its
+  balances then do not add up, so it goes to Review, never silently to export. An account picked from a file of
+  several is read as it is: Adjust reading works on whole files.
+- **Foreign currency.** Amounts are imported as printed; the tool never converts them.
 - **Unusual layouts.** A layout the reader cannot resolve goes to Review or Adjust reading, never silently to
   export.

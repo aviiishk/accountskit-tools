@@ -680,8 +680,9 @@
       // several labelled amounts on one line ("Opening Balance : 1,000.00   Closing Balance : 2,000.00"): each
       // label takes the first amount to its right
       // amounts written inside a label token ("Opening Balance : 2,601.74")
-      // (a dash right before the digits is a minus: "Opening Balance -632.63" is an overdraft)
-      const inText = re => { const m = l.text.match(new RegExp(re.source + '\\s*(?::|-(?!\\d))?\\s*(?:(?:INR|Rs\\.?|₹)\\s*)?(-?\\(?[\\d,]+\\.\\d{1,2}\\)?(?:\\s*(?:Cr|Dr)\\b)?)', 'i')); const n = m && K.amountOf(m[1]); return n ? sval(n) : null; };
+      // (a dash right before the digits, or before the currency, is a minus: "Opening Balance -632.63" and
+      // "Opening Balance -Rs. 632.63" are overdrafts)
+      const inText = re => { const m = l.text.match(new RegExp(re.source + '\\s*(?::|-(?!\\d|INR|Rs|₹))?\\s*(-?(?:(?:INR|Rs\\.?|₹)\\s*)?-?\\(?[\\d,]+\\.\\d{1,2}\\)?(?:\\s*(?:Cr|Dr)\\b)?)', 'i')); const n = m && K.amountOf(m[1]); return n ? sval(n) : null; };
       if (opening == null && OPENING.test(l.text)) { const v = inText(OPENING); if (v != null) { opening = v; openingFrom = 'summary'; } }
       if (closing == null && CLOSING.test(l.text)) { const v = inText(CLOSING); if (v != null) closing = v; }
       const after = re => { const lab = l.tokens.find(t => re.test(' ' + t.text + ' ')); if (!lab) return null; const a = amts.filter(t => t.x0 >= lab.x0).sort((x, y) => x.x0 - y.x0)[0]; return a && !re.test(' ' + a.text + ' ') ? a : (lab.k === 'amount' ? null : a); };
@@ -743,6 +744,14 @@
     // statement details from outside the table
     const metaText = M.lines.filter(l => !regLines.has(l)).map(l => l.text).join('\n');
     const meta = T('H meta', () => MT.detectMeta(metaText, { tableLines: [...regLines].map(l => l.text) }));
+    // a foreign currency: most of the table's amounts carry the same code or symbol ("USD 1,234.00")
+    if (!meta.currency) {
+      const am = [...regLines].flatMap(l => l.tokens.filter(t => t.k === 'amount' && t.num));
+      const by = new Map();
+      for (const t of am) if (t.num.cur) by.set(t.num.cur, (by.get(t.num.cur) || 0) + 1);
+      const top = [...by].sort((a, b) => b[1] - a[1])[0];
+      if (top && top[1] >= am.length * 0.5) meta.currency = top[0];
+    }
     const bal = balances(M, ctx, regs);
     // a spreadsheet carries a long narration on to the rows below its row (it has no page to centre a row on):
     // its rows start at the date ("top") unless Adjust reading says otherwise, and title cells above the first row

@@ -7,8 +7,23 @@
   const { norm } = N;
 
   // pdf.js getTextContent().items → [{x0,x1,y,h,str}] (PDF units, y grows upwards).
+  // Text drawn turned by a quarter or a half turn (a landscape table printed sideways on a portrait page) is
+  // turned back: the direction most of the page's text runs in (by quarter turns) becomes left to right, and text
+  // running any other way (a stamp across the page) is left out. A page of ordinary text is read as it is.
+  const quarter = it => { const a = Math.atan2(it.transform[1], it.transform[0]), q = Math.round(a / (Math.PI / 2)); return Math.abs(a - q * Math.PI / 2) < 0.05 ? ((q % 4) + 4) % 4 : -1; };
   function itemsFromTextContent(items) {
-    return items.map(it => ({ x0: it.transform[4], x1: it.transform[4] + it.width, y: it.transform[5], h: it.height || Math.abs(it.transform[3]) || 8, str: it.str }));
+    const count = [0, 0, 0, 0];
+    for (const it of items) if (it.str && it.str.trim() && it.transform) { const q = quarter(it); if (q >= 0) count[q]++; }
+    const Q = count.indexOf(Math.max(...count));
+    if (Q <= 0 || count[Q] <= count[0]) return items.map(it => ({ x0: it.transform[4], x1: it.transform[4] + it.width, y: it.transform[5], h: it.height || Math.abs(it.transform[3]) || 8, str: it.str }));
+    const th = Q * Math.PI / 2, cos = Math.round(Math.cos(th)), sin = Math.round(Math.sin(th));
+    return items.filter(it => !(it.str && it.str.trim()) || quarter(it) === Q).map(it => {
+      const [a, b, c, d, e, f] = it.transform;
+      const x = e * cos + f * sin, y = -e * sin + f * cos;
+      // (the item's width runs along its own direction; its height across it)
+      const h = it.height || Math.hypot(c, d) || 8;
+      return { x0: x, x1: x + it.width, y, h, str: it.str };
+    });
   }
 
   // OCR words (tesseract.js: {text, bbox:{x0,y0,x1,y1}} in image pixels, y grows downwards) → the same items.

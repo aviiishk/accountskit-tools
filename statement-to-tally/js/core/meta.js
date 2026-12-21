@@ -33,6 +33,8 @@
     const meta = {};
     let m;
     if ((m = text.replace(/\s+/g, ' ').match(PERIOD))) { const from = isoDate(m[1].trim()), to = isoDate(m[2].trim()); if (from && to && from <= to) meta.period = { from, to }; }
+    // the account's currency when it is not the rupee ("Currency : USD", "Account Currency - EUR")
+    if ((m = text.match(/\bcurrency\s*(?:code)?\s*[:\-]?\s*([A-Z]{3})\b/i)) && !/^INR$/i.test(m[1])) meta.currency = m[1].toUpperCase();
     if ((m = text.match(/IFSC(?:\s*Code)?\s*[:\-]?\s*([A-Z]{4}0[A-Z0-9]{6})/i))) { meta.ifsc = m[1].toUpperCase(); meta.bank = B.ifsc[meta.ifsc.slice(0, 4)] || ''; }
     if ((m = text.match(/(?:A\/?c(?:count)?|Acct)\.?\s*(?:No|Number)\.?\s*[:\-]?\s*([0-9X*x]{6,20})/i))) meta.account = m[1];
     // "Transactions List - NAME (INR) - 1234…": the account at the end of a title line

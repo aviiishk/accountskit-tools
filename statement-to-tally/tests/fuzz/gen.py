@@ -315,7 +315,10 @@ class Doc:
     in reading order or shuffled per page, some drawn twice in the same place."""
 
     def __init__(self, path, size, font=FONT, V=None, rv=None):
-        self.c = canvas.Canvas(path, pagesize=size)
+        V = V or {}
+        # turned content (Part 7): the page drawn a quarter or a half turn round, as a sideways print leaves it
+        self.turn = V.get('turn', 0)
+        self.c = canvas.Canvas(path, pagesize=(size[1], size[0]) if self.turn in (90, 270) else size)
         self.w, self.h = size
         self.font = font
         self.V = V or {}
@@ -362,9 +365,20 @@ class Doc:
         items = self.items
         if self.V.get('shuffle'):
             self.rv.shuffle(items)
+        self.c.saveState()
+        if self.turn == 90:
+            self.c.translate(self.h, 0)
+            self.c.rotate(90)
+        elif self.turn == 180:
+            self.c.translate(self.w, self.h)
+            self.c.rotate(180)
+        elif self.turn == 270:
+            self.c.translate(0, self.w)
+            self.c.rotate(270)
         for fs, x, y, s in items:
             self.c.setFont(self.font, fs)
             self.c.drawString(x, y, s)
+        self.c.restoreState()
         self.items = []
 
     def page(self):
@@ -654,6 +668,8 @@ def make(seed, out):
         P['openingRow'] = P['closingRow'] = False
     rv = random.Random(seed * 7919 + 104729)
     V = P['V'] = variants(rv, P)
+    # (a stream of its own, so every other choice of the seed stays the same)
+    V['turn'] = random.Random(seed * 13 + 7).choice([0] * 17 + [90, 180, 270])
     P['mono'], P['monoGap'] = V['mono'], V['monoGap']
     P['fontName'] = MONO if V['mono'] else FONT
     P['branchName'] = rv.choice(['MG ROAD', 'CIVIL LINES', 'STATION ROAD'])

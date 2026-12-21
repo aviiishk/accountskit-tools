@@ -37,7 +37,8 @@ async function pagesOf(file, password) {
   const pages = [];
   for (let p = 1; p <= doc.numPages; p++) {
     const tc = await (await doc.getPage(p)).getTextContent();
-    pages.push(tc.items.map(it => ({ x0: it.transform[4], x1: it.transform[4] + it.width, y: it.transform[5], h: it.height || Math.abs(it.transform[3]) || 8, str: it.str })));
+    // (the page's own conversion: turned text is turned back there)
+    pages.push(require('../../js/core/pdf-lines.js').itemsFromTextContent(tc.items));
   }
   await doc.destroy();
   return pages;

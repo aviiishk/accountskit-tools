@@ -48,6 +48,9 @@
     const isSkipped = name => skip.has(nameKey(name));
     if (opts.createBankLedger && !isSkipped(bank)) masters.push(ledgerXml(bank, opts.bankGroup || 'Bank Accounts', opts.holder ? `\n<BANKACCHOLDERNAME>${esc(opts.holder)}<\/BANKACCHOLDERNAME>` : ''));
     for (const [name, group] of Object.entries(used)) if (name !== bank && !isSkipped(name)) masters.push(ledgerXml(name, group));
+    // (rows alike in every field the voucher id uses, with no balance to tell them apart: two same-day payments of
+    // the same amount to the same party are two vouchers, so the second gets its own id)
+    const seenKey = new Map();
     const vouchers = list.map(r => {
       const led = r.ledger || 'Suspense';
       const group = used[led] || '';
@@ -58,7 +61,10 @@
       // Tally signs: negative = debit. Payment: other side Dr, bank Cr. Receipt: bank Dr, other Cr.
       const other = out ? -amt : amt, bk = -other;
       const d = ymd(r.date);
-      const guid = voucherGuid(opts.account || bank, r);
+      const gk = r.balance == null ? guidKey(opts.account || bank, r) : null;
+      const nth = gk == null ? 0 : (seenKey.get(gk) || 0);
+      if (gk != null) seenKey.set(gk, nth + 1);
+      const guid = voucherGuid(opts.account || bank, r, nth);
       const inst = r.ref ? `\n<INSTRUMENTNUMBER>${esc(r.ref)}<\/INSTRUMENTNUMBER>` : '';
       return `<TALLYMESSAGE xmlns:UDF="TallyUDF">
 <VOUCHER REMOTEID="${guid}" VCHTYPE="${esc(vname)}" ACTION="Create" OBJVIEW="Accounting Voucher View">
@@ -123,8 +129,10 @@ ${(part === 'vouchers' ? [] : masters).concat(part === 'masters' ? [] : vouchers
   }
 
   // Same bank row → same GUID every time, so Tally overwrites instead of duplicating on re-import.
-  function voucherGuid(account, r) {
-    const key = [String(account || '').toLowerCase(), r.date, norm(r.ref), money(r.debit || 0), money(r.credit || 0), r.balance == null ? '' : money(r.balance), r.ref ? '' : norm(r.narration)].join('|');
+  const guidKey = (account, r) => [String(account || '').toLowerCase(), r.date, norm(r.ref), money(r.debit || 0), money(r.credit || 0), r.balance == null ? '' : money(r.balance), r.ref ? '' : norm(r.narration)].join('|');
+  // (nth: the how-manyth row with the same key, for rows without a balance; the first keeps the plain key)
+  function voucherGuid(account, r, nth) {
+    const key = guidKey(account, r) + (nth ? '#' + nth : '');
     let h1 = 0x811c9dc5, h2 = 0x9747b28c, h3 = 0x01000193, h4 = 0x2545f491;
     for (let i = 0; i < key.length; i++) {
       const c = key.charCodeAt(i);
