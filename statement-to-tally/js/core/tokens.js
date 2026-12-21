@@ -107,7 +107,7 @@
     if (/^\d{1,2}[-\/. ]?[A-Za-z]{3,9}[-\/. ]?$/.test(t) && monthOf(t.replace(/[^A-Za-z]/g, ''))) return { k: 'datePart' };
     if (/^\d{1,2}[-\/.]\d{1,2}[-\/.]$/.test(t)) return { k: 'datePart' };
     if (DRCR.test(t) || t === '+') return { k: 'drcr', sign: /^\(?(c|cr|credit)/i.test(t) || t === '+' ? 1 : -1 };
-    if (/^\d{1,3}(,\d{2,3})*,$|^\d[\d,]*\.$/.test(t)) return { k: 'amountPart' };
+    if (/^[-(]?\d{1,3}(,\d{2,3})*,$|^[-(]?\d[\d,]*\.$/.test(t)) return { k: 'amountPart' };
     const num = amountOf(t);
     if (num) {
       const digits = t.replace(/\D/g, '');
@@ -213,9 +213,14 @@
       if (last && t.src !== 'cell') {
         const gap = t.x0 - last.x1, near = gap < 0.6 * Math.max(t.h, last.h);
         // amount + Dr/Cr suffix
-        if (near && (last.k === 'amount' || last.k === 'int') && t.k === 'drcr' && gap < 0.5 * t.h) {
+        if (near && (last.k === 'amount' || last.k === 'int') && t.k === 'drcr') {
           const k = typeOf(last.text + ' ' + t.text);
           if (k.k === 'amount') { Object.assign(last, k, { text: last.text + ' ' + t.text, x1: t.x1 }); continue; }
+        }
+        // a time and its AM/PM read as two words (OCR)
+        if (near && (last.k === 'time' || (last.k === 'date' && /\d:\d\d$/.test(last.text))) && /^[ap]\.?m\.?$/i.test(t.text)) {
+          const k = typeOf(last.text + ' ' + t.text);
+          if (k.k === last.k) { Object.assign(last, k, { text: last.text + ' ' + t.text, x1: t.x1 }); continue; }
         }
         // date pieces
         if (near && last.k !== 'date' && /\d|[A-Za-z]/.test(t.text)) {
@@ -223,7 +228,8 @@
           const k = typeOf(joined);
           if (k.k === 'date' && last.k !== 'text' && (t.k !== 'text' || monthOf(t.text))) { Object.assign(last, k, { text: joined, x1: t.x1 }); continue; }
           const three = toks[i + 1] && toks[i + 1].x0 - t.x1 < 0.6 * t.h ? typeOf(joined + ' ' + toks[i + 1].text) : null;
-          if (three && three.k === 'date' && (last.k === 'int' || last.k === 'amountPart') && monthOf(t.text)) { Object.assign(last, three, { text: joined + ' ' + toks[i + 1].text, x1: toks[i + 1].x1 }); i++; continue; }
+          // "16 Mar 2026" or "Mar 16, 2026" read as three words
+          if (three && three.k === 'date' && (((last.k === 'int' || last.k === 'amountPart') && monthOf(t.text)) || (monthOf(last.text) && (t.k === 'int' || t.k === 'amountPart')))) { Object.assign(last, three, { text: joined + ' ' + toks[i + 1].text, x1: toks[i + 1].x1 }); i++; continue; }
         }
       }
       out.push(t);

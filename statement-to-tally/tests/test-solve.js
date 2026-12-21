@@ -190,7 +190,7 @@ module.exports = async function run() {
   }
   {
     // ambiguous day/month (every day ≤ 12, both orders run forward over a similar span): ask
-    const lines = [];
+    const lines = [[[110, 'Opening Balance'], [470, m(1000)]]];
     let bal = 1000;
     ['01/02/2026', '02/03/2026', '03/04/2026', '04/05/2026'].forEach(d => { bal -= 10; lines.push([[40, d], [110, 'UPI/A'], [330, m(10)], [470, m(bal)]]); });
     const r = S.read([page(lines)]);

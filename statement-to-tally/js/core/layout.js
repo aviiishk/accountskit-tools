@@ -48,7 +48,19 @@
     if (pages.length < 2) return;
     const seen = new Map();
     for (const p of pages) {
-      const first = p.lines.findIndex(l => l.txn), last = p.lines.length - 1 - p.lines.slice().reverse().findIndex(l => l.txn);
+      // (the rows: lines with a date and a number, or, when dates sit on lines of their own, with an amount)
+      const rowish = p.lines.some(l => l.txn) ? (l => l.txn) : (l => l.tokens.some(t => t.k === 'amount'));
+      let first = p.lines.findIndex(rowish), last = p.lines.length - 1 - p.lines.slice().reverse().findIndex(rowish);
+      // a row's last lines below the last dated line (or its first ones above the first), set as close as a
+      // row's own lines, are the table's, not the page's
+      // (closer than the rows are to each other, so a footer right under the last row stays the page's)
+      const rowYs = p.lines.filter(rowish).map(l => l.y);
+      const pitch = rowYs.length > 1 ? Math.min(...rowYs.slice(1).map((y, j) => rowYs[j] - y).filter(g => g > 0)) : Infinity;
+      const close = (a, b) => a && b && Math.abs(a.y - b.y) <= 1.6 * Math.max(a.h, b.h) && Math.abs(a.y - b.y) < 0.9 * pitch;
+      if (first >= 0) {
+        for (let n = 0; n < 3 && last + 1 < p.lines.length && close(p.lines[last], p.lines[last + 1]); n++) last++;
+        for (let n = 0; n < 3 && first > 0 && close(p.lines[first], p.lines[first - 1]); n++) first--;
+      }
       p.lines.forEach((l, i) => {
         l.edge = first < 0 || i < first || i > last;
         if (!l.edge || !l.sig) return;
@@ -60,7 +72,8 @@
     const need = Math.max(2, Math.ceil(pages.length * 0.5));
     // The same text, or text whose only changing digits are the page number ("page 2", "Page 3 of 7"). A row's
     // last line ("Chq: 123…", "18:08:53") can sit at the same height on every page, but its digits differ.
-    const pageNumbered = l => (l.text.match(/\d+/g) || []).some(d => +d === l.page);
+    // (a date's digits are not a page number: "01/04/2026" on page 1)
+    const pageNumbered = l => !l.tokens.some(t => t.k === 'date' || t.k === 'datePart' || t.k === 'time') && (l.text.match(/\d+/g) || []).some(d => +d === l.page);
     for (const list of seen.values()) {
       // group by height on the page (within two line heights)
       const used = new Set();
@@ -107,7 +120,27 @@
     return pick(l => l.hasDate || l.tokens.some(t => t.k === 'amount'));
   }
 
-  function findColumns(pages) {
+  // Columns the user drew (Adjust reading: dragged boundaries): x positions between columns, left to right.
+  function columnsFromBounds(pages, bounds) {
+    const lines = tableLines(pages);
+    const toks = lines.flatMap(l => l.tokens.filter(t => t.k !== 'blank').map(t => { t.line = l; return t; }));
+    const b = bounds.slice().sort((x, y) => x - y);
+    const lo = Math.min(b[0] - 1, ...toks.map(t => t.x0)), hi = Math.max(b[b.length - 1] + 1, ...toks.map(t => t.x1));
+    const edges = [lo, ...b, hi];
+    const cols = [];
+    for (let i = 0; i < edges.length - 1; i++) {
+      const x0 = edges[i], x1 = edges[i + 1];
+      const own = toks.filter(t => { const m = (t.x0 + t.x1) / 2; return m >= x0 && (m < x1 || i === edges.length - 2); });
+      const kind = own.filter(t => K.DATA_KINDS.has(t.k)).length > own.length / 2 ? 'data' : 'text';
+      const c = profile({ id: i, x0, x1, kind, tokens: own, support: new Set(own.map(t => t.line)).size });
+      c.drawn = true;
+      cols.push(c);
+    }
+    return { cols, lines };
+  }
+
+  function findColumns(pages, bounds) {
+    if (bounds && bounds.length) return columnsFromBounds(pages, bounds);
     const lines = tableLines(pages);
     const toks = [];
     lines.forEach(l => l.tokens.forEach(t => { t.line = l; if (t.k !== 'blank') toks.push(t); }));
@@ -173,8 +206,10 @@
   const share = (c, ...kinds) => kinds.reduce((a, k) => a + (c.profile[k] || 0), 0) / Math.max(1, c.n);
 
   // Which column a token is in: the one it overlaps most; else the nearest within one text height.
+  // (columns the user drew own a token by its middle)
   function columnOf(t, cols) {
     let best = null, bo = 0;
+    if (cols.length && cols[0].drawn) { const m = (t.x0 + t.x1) / 2; return cols.find((c, i) => m >= c.x0 && (m < c.x1 || i === cols.length - 1)) || (m < cols[0].x0 ? cols[0] : cols[cols.length - 1]); }
     for (const c of cols) { const o = overlap(t, c); if (o > bo) { bo = o; best = c; } }
     if (best) return best;
     let bd = Infinity;
@@ -187,11 +222,14 @@
   //   "1,33,12,212.3" + "6" (the fragment's right edge aligned, its line holding no date or other number)
   //   "1,33,12," + "212.36"; "01-NOV-" + "2026"; "02/09/" + "2026" — also from the bottom of one page to the top of
   //   the next. The fragment token is removed; the joined token keeps the first part's place.
+  const retext = l => { l.text = norm(l.tokens.map(t => t.text).join(' ')); l.sig = l.text.toLowerCase().replace(/\d/g, '#').replace(/[^a-z#]+/g, ' ').trim(); };
   function repairFragments(pages, cols) {
     const all = pages.flatMap(p => p.lines);
     const byCol = new Map();
     for (const l of all) for (const t of l.tokens) { t.line = l; const c = columnOf(t, cols); t.col = c ? c.id : -1; if (c) { if (!byCol.has(c.id)) byCol.set(c.id, []); byCol.get(c.id).push(t); } }
-    const alone = (u, kinds) => u.line.tokens.every(o => o === u || o.k === 'blank' || o.k === 'text' || o.k === 'id' || !kinds.has(o.k));
+    // the fragment is the only number of its column on its line (other columns may hold anything: in a bottom- or
+    // centre-aligned row the fragment shares the line with the row's date and balance)
+    const alone = (u, kinds) => u.line.tokens.every(o => o === u || o.k === 'blank' || o.col !== u.col || !kinds.has(o.k));
     const NUMS = new Set(['amount', 'int', 'date', 'amountPart']);
     let joined = 0;
     for (const [, list] of byCol) {
@@ -210,7 +248,20 @@
         if ((t.k === 'datePart' && k.k !== 'date') || (t.k !== 'datePart' && k.k !== 'amount')) continue;
         Object.assign(t, k, { text, repaired: true });
         u.dead = true; joined++;
-        u.line.tokens = u.line.tokens.filter(x => x !== u);
+        // the number belongs to the line holding the rest of its row: a lone upper piece above a full row moves down
+        // (the line with more of the row's other dates and numbers: a lone upper piece above a full row moves down)
+        const weight = l => l.tokens.reduce((n, x) => n + (x === t || x === u || x.k === 'blank' ? 0 : x.col !== t.col && (x.k === 'date' || x.k === 'amount' || x.k === 'drcr') ? 10 : 1), 0);
+        if (samePage && weight(u.line) > weight(t.line)) {
+          t.line.tokens = t.line.tokens.filter(x => x !== t);
+          retext(t.line);
+          const at = u.line.tokens.indexOf(u);
+          u.line.tokens.splice(at, 1, t);
+          Object.assign(t, { y: u.y, line: u.line });
+          retext(u.line);
+        } else {
+          u.line.tokens = u.line.tokens.filter(x => x !== u);
+          retext(u.line); retext(t.line);
+        }
       }
     }
     return joined;
@@ -259,7 +310,9 @@
     let start;
     if (opts.headerLine) start = lines.findIndex(l => l.sig === opts.headerLine);
     else {
-      const first = lines.findIndex(l => l.txn && !l.furniture);
+      // the first row: a line with a date and a number, or (dates on lines of their own) the first amount or date
+      let first = lines.findIndex(l => l.txn && !l.furniture);
+      if (first < 0) first = lines.findIndex(l => !l.furniture && l.tokens.some(t => t.k === 'amount' || t.k === 'date'));
       if (first < 0) return null;
       start = -1;
       for (let i = first - 1; i >= 0 && i >= first - 6; i--) {
@@ -276,12 +329,30 @@
       if (l.page !== prev.page || l.y - prev.y > 1.5 * Math.max(l.h, prev.h) || !isHeaderish(l, cols, true)) break;
       block.unshift(l);
     }
-    for (let i = start + 1; i < lines.length && block.length < 4; i++) {
-      const l = lines[i], prev = block[block.length - 1];
+    // the table's tightest usual line pitch (a wrapped narration's lines): header lines set closer than that are
+    // one block, whatever their words say; the block ends at a wider gap
+    const page = lines.filter(l => l.page === lines[start].page);
+    const firstRow = Math.max(page.indexOf(lines[start]) + 1, page.findIndex(l => l.txn && !l.furniture));
+    const gaps = page.slice(1).map((l, j) => page[j].y - l.y).filter((g, j) => g > 0 && g < 2.2 * Math.max(page[j].h, page[j + 1].h) && j >= firstRow).sort((a, b) => a - b);
+    const pitch = gaps.length >= 4 ? gaps[Math.floor(gaps.length / 4)] : 0;
+    const tight = [];
+    for (let i = start + 1; i < lines.length && block.length + tight.length < 5; i++) {
+      const l = lines[i], prev = tight.length ? tight[tight.length - 1] : block[block.length - 1];
       if (l.page !== prev.page || prev.y - l.y > 1.5 * Math.max(l.h, prev.h) || !isHeaderish(l, cols, true)) break;
+      const g = prev.y - l.y;
       // below the main line only header-like parts: a header word, a lone ")", or the rest of a cut word ("n ID")
-      if (!l.tokens.every(t => /^[)(.\s]*$/.test(t.text) || /^[a-z]/.test(t.text) || hintOf(t.text).hint)) break;
-      block.push(l);
+      const wordy = l.tokens.every(t => /^[)(.\s]*$/.test(t.text) || /^[a-z]/.test(t.text) || hintOf(t.text).hint);
+      if (!tight.length && wordy) { block.push(l); continue; }
+      // (or set exactly as close as the block's own lines, when the header already has two)
+      const own = block.length >= 2 ? block[block.length - 2].y - block[block.length - 1].y : 0;
+      if ((pitch && g <= 0.9 * pitch) || (own && Math.abs(g - own) <= own * 0.05)) { tight.push(l); continue; }
+      break;
+    }
+    if (tight.length) {
+      // the stacked lines count when a wider gap follows them (the first row starts below the header block)
+      const last = tight[tight.length - 1], nx = lines[lines.indexOf(last) + 1];
+      const g = (tight.length > 1 ? tight[tight.length - 2] : block[block.length - 1]).y - last.y;
+      if (!nx || nx.page !== last.page || last.y - nx.y > g * 1.2) block.push(...tight);
     }
     const labels = cols.map(() => []);
     const orphan = [];
@@ -300,7 +371,11 @@
     if (spans.some(n => n > 1)) return false;
     // a header names columns: at least two of its tokens sit over columns (or, stacked, one part of a label)
     const over = l.tokens.filter(t => headerColumn(t, cols)).length;
-    return stacked ? over >= 1 : over >= 2 && l.tokens.filter(t => hintOf(t.text).hint).length >= (cols.length >= 3 ? 1 : 0);
+    if (stacked) return over >= 1;
+    if (over >= 2 && l.tokens.filter(t => hintOf(t.text).hint).length >= (cols.length >= 3 ? 1 : 0)) return true;
+    // words no list knows ("Day  Instr.  Value  Left"): one word over each of most columns
+    const named = new Set(l.tokens.map(t => headerColumn(t, cols)).filter(Boolean));
+    return cols.length >= 4 && named.size >= Math.max(3, Math.ceil(cols.length * 0.6)) && named.size === l.tokens.filter(t => headerColumn(t, cols)).length && l.tokens.every(t => t.k === 'text' || t.k === 'blank');
   }
   // A header word belongs to the column it overlaps; a word just beside a column (within 1.5 heights, nearer
   // than any other column) belongs to that column too ("Balance" printed left of right-aligned figures).
@@ -318,16 +393,26 @@
   function analyse(tokensByPage, opts = {}) {
     const pages = tokensByPage.map((toks, i) => ({ page: i + 1, lines: buildLines(K.typeTokens(toks.map(t => ({ ...t, page: i + 1 }))), i + 1) }));
     markFurniture(pages);
-    let { cols, lines: table } = findColumns(pages);
+    let { cols, lines: table } = findColumns(pages, opts.bounds);
     const repaired = repairFragments(pages, cols);
     if (repaired) {
       // a repaired line may now be a transaction line (a date completed across lines)
       for (const p of pages) for (const l of p.lines) { l.hasDate = l.tokens.some(t => t.k === 'date'); l.txn = l.hasDate && l.tokens.some(t => t.k === 'amount' || t.k === 'int' || t.k === 'amountPart'); }
-      ({ cols, lines: table } = findColumns(pages));
+      ({ cols, lines: table } = findColumns(pages, opts.bounds));
       for (const p of pages) for (const l of p.lines) for (const t of l.tokens) { const c = columnOf(t, cols); t.col = c ? c.id : -1; }
     }
+    // a line whose only token was a fragment joined to the line above is gone
+    for (const p of pages) p.lines = p.lines.filter(l => l.tokens.length);
     const header = findHeader(pages, cols, opts);
     if (header) cols.forEach((c, i) => { c.label = header.labels[i] || ''; const h = hintOf(c.label); c.hint = h.hint; });
+    // the header repeated on later pages: the same stacked lines around each copy of its main line
+    if (header) {
+      const k = header.lines.findIndex(l => l.sig === header.sig);
+      for (const p of pages) p.lines.forEach((l, i) => {
+        if (l.sig !== header.sig || header.lines.includes(l)) return;
+        header.lines.forEach((b, j) => { const o = p.lines[i + j - k]; if (j !== k && o && o.sig === b.sig && !header.lines.includes(o)) header.lines.push(o); });
+      });
+    }
     // day/month order from the date-heaviest column
     const dateCol = cols.filter(c => share(c, 'date') > 0.3).sort((a, b) => (b.profile.date || 0) - (a.profile.date || 0))[0];
     const dparts = dateCol ? pages.flatMap(p => p.lines.flatMap(l => l.tokens.filter(t => t.col === dateCol.id && t.k === 'date').map(t => t.d))) : [];

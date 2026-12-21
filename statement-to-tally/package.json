@@ -3,7 +3,8 @@
   "private": true,
   "description": "Bank statement (PDF/XLSX/CSV) to Tally XML, in the browser.",
   "scripts": {
-    "test": "node tests/run-all.js"
+    "test": "node tests/run-all.js",
+    "fuzz": "node tests/fuzz/run.js"
   },
   "devDependencies": {
     "@tesseract.js-data/eng": "^1.0.0",

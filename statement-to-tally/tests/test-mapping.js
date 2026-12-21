@@ -21,10 +21,11 @@ module.exports = async function run() {
     const auto = R.readStatement(pages, null);
     t.ok(`auto reads it by geometry: ${exp.rows} rows, 100%, silently`, auto.rows.length === exp.rows && auto.score.ok === auto.score.total && auto.accept === 'silent', `${auto.rows.length} rows, ${auto.accept}`);
     const pv = R.previewLines(pages, 40);
-    t.eq('preview: no header marked', pv.headerIndex, -1);
     t.ok('preview: up to 40 lines with their items', pv.lines.length > 20 && pv.lines.length <= 40 && pv.lines.every(l => l.items && l.sig != null));
     const hi = pv.lines.findIndex(l => /^When\b/.test(l.text));
     t.ok('preview: the header line is shown', hi >= 0);
+    // one unknown word over each column: found as the header by its layout (before: no header marked)
+    t.eq('preview: the header of unknown words is marked', pv.headerIndex, hi);
     // the user clicks the header line: its columns show up, all unknown
     const opts = { headerLine: pv.lines[hi].sig };
     const pv2 = R.previewLines(pages, 40, opts);

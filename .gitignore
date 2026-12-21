@@ -9,3 +9,6 @@ statement-to-tally/tests/golden/
 statement-to-tally/tests/real/
 statement-to-tally/tests/out/
 statement-to-tally/tests/synthetic/
+# Fuzz statements and their failures (regenerated from seeds)
+statement-to-tally/tests/fuzz/out/
+statement-to-tally/tests/fuzz/failures/

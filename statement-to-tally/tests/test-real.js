@@ -8,6 +8,7 @@ const { t } = require('./lib/check');
 const { REAL, realPath, haveReal, expectations, pagesOf } = require('./lib/real');
 const R = require('../js/core/solve.js');
 const P = require('../js/core/party.js');
+const PR = require('../js/core/profiles.js');
 
 // The app's default rules (narration contains → ledger), applied BEFORE party names, as the app does.
 const RULES = ['ATM', 'CASH WDL', 'ATL/', 'ATW/', 'INT.PD', 'INTEREST', 'CASHBACK', 'CHRG', 'CHARGES'];
@@ -77,6 +78,11 @@ module.exports = async function run(report = []) {
       t.eq('identical to the previous reader, row by row', diffs, 0);
       t.eq('statement details as before', { bank: res.meta.bank, account: res.meta.account, holder: res.meta.holder }, { bank: old.meta.bank, account: old.meta.account, holder: old.meta.holder });
     }
+    // With the built-in profiles (data/profiles/): the same rows; a profile is only a hint
+    const wp = R.readStatement(pages, PR.list(null));
+    const same = wp.rows.length === rows.length && wp.rows.every((a, i) => { const b = rows[i]; return a.date === b.date && a.debit === b.debit && a.credit === b.credit && a.balance === b.balance && a.narration === b.narration && a.ref === b.ref; });
+    t.ok('with the built-in profiles: the same rows' + (wp.profile ? ` (profile "${wp.profile.name}" used)` : wp.profileBeaten ? ' (automatic reading kept)' : ' (no profile matched)'), same && wp.accept === res.accept);
+    if (e.profileBank) t.eq('bank, from the profile when the statement names none', wp.meta.bank, e.profileBank);
     report.push({ statement: k, rows: rows.length, score: `${res.score.ok}/${res.score.total}`, suspense: sus, layout: res.layout, joiner: res.join, ms });
   }
   return report;

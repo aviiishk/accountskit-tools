@@ -10,6 +10,7 @@ const SUITES = [
   ['solve (F–G)', 'test-solve.js'],
   ['reader (unit)', 'test-reader.js'],
   ['synthetic', 'test-synthetic.js'],
+  ['fuzz', 'fuzz/run.js'],
   ['mapping (core)', 'test-mapping.js'],
   ['real statements', 'test-real.js'],
   ['XML goldens', 'test-golden.js'],

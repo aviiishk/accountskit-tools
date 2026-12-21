@@ -510,6 +510,140 @@
    "account",
    "a/c"
   ]
- }
+ },
+ "profiles": [
+  {
+   "id": "canara",
+   "name": "Canara Bank",
+   "bank": "Canara Bank",
+   "fingerprint": {
+    "header": "date|particulars|deposits|withdrawals|balance",
+    "ratios": [
+     0.055,
+     0.306,
+     0.623,
+     0.794,
+     0.952
+    ],
+    "cols": 5,
+    "bank": "Canara Bank"
+   },
+   "options": {
+    "columnTypes": {
+     "Date": "date",
+     "Particulars": "narration",
+     "Deposits": "credit",
+     "Withdrawals": "debit",
+     "Balance": "balance"
+    },
+    "layout": "centred",
+    "join": "none",
+    "dateOrder": "dmy"
+   }
+  },
+  {
+   "id": "federal",
+   "name": "Federal Bank",
+   "bank": "Federal Bank",
+   "fingerprint": {
+    "header": "date|value date|particulars|tran type|withdrawals|deposits|balance",
+    "ratios": [
+     0.029,
+     0.119,
+     0.348,
+     0.564,
+     0.752,
+     0.834,
+     0.968
+    ],
+    "cols": 7,
+    "bank": "Federal Bank"
+   },
+   "options": {
+    "columnTypes": {
+     "Date": "date",
+     "Value Date": "vdate",
+     "Particulars": "narration",
+     "Tran Type": "ignore",
+     "Withdrawals": "debit",
+     "Deposits": "credit",
+     "Balance": "balance"
+    },
+    "layout": "top",
+    "join": "space",
+    "dateOrder": "dmy"
+   }
+  },
+  {
+   "id": "icici",
+   "name": "ICICI Bank",
+   "bank": "ICICI Bank",
+   "fingerprint": {
+    "header": "no|transaction id|value date|txn posted date|chequeno|description|cr dr|transaction amount inr|available balance inr",
+    "ratios": [
+     0.011,
+     0.07,
+     0.147,
+     0.271,
+     0.408,
+     0.612,
+     0.789,
+     0.877,
+     0.959
+    ],
+    "cols": 9,
+    "bank": ""
+   },
+   "options": {
+    "columnTypes": {
+     "No.": "serial",
+     "Transaction ID": "txnId",
+     "Value Date": "vdate",
+     "Txn Posted Date": "date",
+     "ChequeNo.": "ref",
+     "Description": "narration",
+     "Cr/Dr": "drcr",
+     "Transaction Amount(INR)": "amount",
+     "Available Balance(INR": "balance"
+    },
+    "layout": "centred",
+    "join": "space",
+    "dateOrder": "dmy"
+   }
+  },
+  {
+   "id": "kotak",
+   "name": "Kotak Mahindra Bank",
+   "bank": "Kotak Mahindra Bank",
+   "fingerprint": {
+    "header": "|date|description|chq ref no|withdrawal dr|deposit cr|balance",
+    "ratios": [
+     0.015,
+     0.102,
+     0.3,
+     0.527,
+     0.703,
+     0.837,
+     0.97
+    ],
+    "cols": 7,
+    "bank": "Kotak Mahindra Bank"
+   },
+   "options": {
+    "columnTypes": {
+     "#": "serial",
+     "Date": "date",
+     "Description": "narration",
+     "Chq/Ref. No.": "ref",
+     "Withdrawal (Dr.)": "debit",
+     "Deposit (Cr.)": "credit",
+     "Balance": "balance"
+    },
+    "layout": "top",
+    "join": "none",
+    "dateOrder": "dmy"
+   }
+  }
+ ]
 };
 });
