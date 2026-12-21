@@ -224,7 +224,13 @@
    "MAHB",
    "PSIB",
    "RATN"
-  ]
+  ],
+  "conventions": {
+   "_readme": "Output conventions that keep exports compatible with ledgers already in Tally. Applied after the reader has decided from the evidence; never used to read the table.",
+   "Kotak Mahindra Bank": {
+    "joiner": "none"
+   }
+  }
  },
  "channels": {
   "channels": [

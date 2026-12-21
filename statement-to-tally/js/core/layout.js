@@ -122,13 +122,19 @@
       const over = text.filter(x => overlap(x, d) > 0);
       if (!over.length) { keepData.push(d); continue; }
       const big = over.reduce((a, b) => (b.support > a.support ? b : a));
-      if (strongSupport(d) >= big.support * 0.5 && strongSupport(d) >= 2) {
-        // the data column wins: text inside it that is weaker goes; stronger text is clipped to outside it
+      // only the text lines that reach into the data column count against it (a long narration overflowing into
+      // the value-date column is one line, not the whole narration column)
+      const inside = new Set(over.flatMap(x => x.tokens.filter(t => overlap(t, d) > 0).map(t => t.line))).size;
+      if (strongSupport(d) >= 2 && (strongSupport(d) >= big.support * 0.5 || strongSupport(d) >= inside * 2)) {
+        // the data column wins: text inside it that is weaker goes; stronger text keeps the tokens that lie mostly
+        // outside it and is clipped to outside it
         for (const x of over) {
           if (x.support <= Math.max(2, strongSupport(d) * 0.25)) { text = text.filter(y => y !== x); continue; }
-          x.tokens = x.tokens.filter(t => overlap(t, d) <= 0);
-          if (!x.tokens.length) text = text.filter(y => y !== x);
-          else { x.x0 = Math.min(...x.tokens.map(t => t.x0)); x.x1 = Math.max(...x.tokens.map(t => t.x1)); }
+          x.tokens = x.tokens.filter(t => overlap(t, d) <= (t.x1 - t.x0) / 2);
+          if (!x.tokens.length) { text = text.filter(y => y !== x); continue; }
+          const outside = x.tokens.filter(t => overlap(t, d) <= 0);
+          const xs = outside.length ? outside : x.tokens;
+          x.x0 = Math.min(...xs.map(t => t.x0)); x.x1 = Math.max(...xs.map(t => t.x1));
         }
         keepData.push(d);
       } else {
@@ -158,7 +164,9 @@
     // a serial: whole numbers that go up by one in reading order
     const ints = c.tokens.filter(t => t.num && t.num.dec < 0 && (t.k === 'int' || t.k === 'amountPart'));
     const steps = ints.filter((t, i) => i > 0 && Math.abs(t.num.value - ints[i - 1].num.value) === 1).length;
-    c.serial = ints.length >= 2 && ints.length >= c.n * 0.8 && steps >= (ints.length - 1) * 0.9;
+    // (most steps +1 or -1; a lost row or a page restart breaks a few, so a column starting at 1 needs only 60%)
+    const starts1 = ints.some(t => t.num.value <= 1);
+    c.serial = ints.length >= 2 && ints.length >= c.n * 0.8 && steps >= (ints.length - 1) * (starts1 ? 0.6 : 0.9);
     delete c.tokens;
     return c;
   }
@@ -271,6 +279,8 @@
     for (let i = start + 1; i < lines.length && block.length < 4; i++) {
       const l = lines[i], prev = block[block.length - 1];
       if (l.page !== prev.page || prev.y - l.y > 1.5 * Math.max(l.h, prev.h) || !isHeaderish(l, cols, true)) break;
+      // below the main line only header-like parts: a header word, a lone ")", or the rest of a cut word ("n ID")
+      if (!l.tokens.every(t => /^[)(.\s]*$/.test(t.text) || /^[a-z]/.test(t.text) || hintOf(t.text).hint)) break;
       block.push(l);
     }
     const labels = cols.map(() => []);

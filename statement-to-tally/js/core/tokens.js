@@ -248,7 +248,13 @@
     const score = f => f.valid / Math.max(1, f.n) * 2 + f.monotonic;
     if (!ps.some(p => !p.fixed)) return { order: 'dmy', ambiguous: false };
     if (score(b) > score(a) + 1e-9) return { order: 'mdy', ambiguous: false };
-    return { order: 'dmy', ambiguous: Math.abs(score(a) - score(b)) < 1e-9 };
+    if (score(a) > score(b) + 1e-9) return { order: 'dmy', ambiguous: false };
+    // both fit: a statement covers days or weeks, so a reading whose dates span five times as long is unlikely
+    const span = order => { const ds = ps.map(p => resolveDate(p, order)).filter(Boolean).map(d => Date.parse(d)); return ds.length ? (Math.max(...ds) - Math.min(...ds)) / 864e5 : 0; };
+    const sa = span('dmy'), sb = span('mdy');
+    if (sb * 5 <= sa && sa > 0) return { order: 'mdy', ambiguous: false };
+    if (sa * 5 <= sb && sb > 0) return { order: 'dmy', ambiguous: false };
+    return { order: 'dmy', ambiguous: true };
   }
 
   return { typingText, dateParts, resolveDate, amountOf, typeOf, typeCell, typeTokens, glueLine, decideDateOrder, monthOf, fromItems, fromOcrItems, fromGrid, DATA_KINDS, isNumberKind, PARTIAL_DATE, TIME_ONLY, CELL_W, ROW_H };

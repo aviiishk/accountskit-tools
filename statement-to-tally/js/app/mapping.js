@@ -5,18 +5,18 @@
    src: { kind: 'pdf', pages } (text items per page, also from OCR) or { kind: 'sheet', sheets: [{name, grid}] }. */
 (() => {
 const STT = window.STT;
-const R = STT.reader, T = STT.tableReader;
+const R = STT.solve, T = STT.tableReader;
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = n => n == null || n === '' ? '' : Number(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const dmy = d => d ? d.split('-').reverse().join('/') : '';
 
-const TYPE_LABELS = [['date', 'Date'], ['vdate', 'Value date'], ['narration', 'Narration'], ['ref', 'Ref'], ['debit', 'Withdrawal'], ['credit', 'Deposit'], ['amount', 'Amount'], ['drcr', 'Dr/Cr'], ['balance', 'Balance'], ['ignore', 'Ignore']];
+const TYPE_LABELS = [['date', 'Date'], ['vdate', 'Value date'], ['narration', 'Narration'], ['ref', 'Ref'], ['txnId', 'Transaction ID'], ['serial', 'Serial no.'], ['debit', 'Withdrawal'], ['credit', 'Deposit'], ['amount', 'Amount'], ['drcr', 'Dr/Cr'], ['balance', 'Balance'], ['ignore', 'Ignore']];
 const typeName = t => (TYPE_LABELS.find(x => x[0] === t) || [0, 'Ignore'])[1];
 const OPTION_SETS = {
-  layout: { label: 'Date position', pdf: true, values: [['auto', 'Auto'], ['top', 'Top of the block'], ['centred', 'Middle of the block']] },
+  layout: { label: 'Rows', pdf: true, values: [['auto', 'Auto'], ['top', 'Date at the top'], ['centred', 'Date in the middle'], ['bottom', 'Date at the bottom'], ['gap', 'Split by gaps']] },
   join: { label: 'Wrapped narration', values: [['auto', 'Auto'], ['none', 'Join directly'], ['space', 'Add a space']] },
-  dateOrder: { label: 'Date format', values: [['dmy', 'Day first'], ['mdy', 'Month first']] },
+  dateOrder: { label: 'Date format', values: [['auto', 'Auto'], ['dmy', 'Day first'], ['mdy', 'Month first']] },
   swap: { label: 'Debit and credit', values: [['auto', 'Auto'], ['swap', 'Swap']] }
 };
 const SCALE = 1.3; // px per PDF point in the preview
@@ -28,7 +28,7 @@ function open(src, cb = {}) {
   st = {
     src, cb, prevFocus: document.activeElement,
     // only what the user chose; everything else stays Auto
-    opts: { headerLine: o.headerLine, headerRow: o.headerRow, sheet: o.sheet, columnTypes: Object.assign({}, o.columnTypes || {}), layout: o.layout || 'auto', join: o.join || 'auto', dateOrder: o.dateOrder || 'dmy', swap: o.swap ? 'swap' : 'auto' }
+    opts: { headerLine: o.headerLine, headerRow: o.headerRow, sheet: o.sheet, columnTypes: Object.assign({}, o.columnTypes || {}), layout: o.layout || 'auto', join: o.join || 'auto', dateOrder: o.dateOrder || 'auto', swap: o.swap ? 'swap' : 'auto' }
   };
   $('mapWhy').textContent = cb.reason ? cb.reason + '. Pick the header row and what each column holds; the preview updates as you go.' : 'Pick the header row and what each column holds; the preview updates as you go.';
   $('mapping').hidden = false;
@@ -52,7 +52,7 @@ function readerOptions() {
   else { if (o.headerRow != null) out.headerRow = o.headerRow; if (o.sheet) out.sheet = o.sheet; }
   if (Object.keys(o.columnTypes).length) out.columnTypes = Object.assign({}, o.columnTypes);
   if (o.join !== 'auto') out.join = o.join;
-  if (o.dateOrder === 'mdy') out.dateOrder = 'mdy';
+  if (o.dateOrder !== 'auto') out.dateOrder = o.dateOrder;
   if (o.swap === 'swap') out.swap = true;
   return out;
 }
@@ -64,8 +64,8 @@ function run(first) {
   st.err = null;
   try {
     if (st.src.kind === 'pdf') {
-      st.model = R.previewLines(st.src.pages, 40, o);
-      st.res = R.readStatement(st.src.pages, null, { options: o });
+      st.model = R.previewLines(st.src.pages, 40, o, { ocr: st.src.ocr });
+      st.res = R.readStatement(st.src.pages, null, { options: o, ocr: st.src.ocr });
     } else {
       st.model = T.previewTable(st.src.sheets, o, 30);
       if (st.opts.sheet == null) st.opts.sheet = st.model.sheet;
@@ -87,7 +87,7 @@ function renderOptions() {
   }
   for (const [k, def] of Object.entries(OPTION_SETS)) {
     if (def.pdf && !pdf) continue;
-    const detected = k === 'layout' && st.res && st.opts.layout === 'auto' ? ` (${st.res.layout === 'centred' ? 'middle' : 'top'})` : k === 'join' && st.res && st.opts.join === 'auto' && st.res.join ? ` (${st.res.join === 'space' ? 'space' : 'direct'})` : '';
+    const detected = k === 'layout' && st.res && st.opts.layout === 'auto' ? ` (${({ top: 'top', centred: 'middle', bottom: 'bottom', gap: 'gaps' })[st.res.layout] || 'top'})` : k === 'dateOrder' && st.res && st.opts.dateOrder === 'auto' && st.res.dateOrder ? ` (${st.res.dateOrder === 'mdy' ? 'month first' : 'day first'})` : k === 'join' && st.res && st.opts.join === 'auto' && st.res.join ? ` (${st.res.join === 'space' ? 'space' : 'direct'})` : '';
     html += `<label class="mo"><span>${def.label}<\/span><select data-opt="${k}">${def.values.map(([v, l]) => `<option value="${v}" ${st.opts[k] === v ? 'selected' : ''}>${esc(l)}${v === 'auto' ? detected : ''}<\/option>`).join('')}<\/select><\/label>`;
   }
   $('mapOpts').innerHTML = html;

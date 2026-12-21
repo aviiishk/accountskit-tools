@@ -6,7 +6,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const { t } = require('./lib/check');
 const { pagesOf } = require('./lib/real');
-const R = require('../js/core/reader.js');
+const R = require('../js/core/solve.js');
 const T = require('../js/core/table-reader.js');
 const P = require('../js/core/party.js');
 

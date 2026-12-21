@@ -1,8 +1,8 @@
-// Reader strategies, scoring and edge cases, on small statements laid out as PDF text items.
+// Reader (js/core/solve.js) strategies, profiles, scoring and edge cases, on small statements laid out as PDF text items.
 const { t } = require('./lib/check');
 const N = require('../js/core/normalise.js');
 const L = require('../js/core/pdf-lines.js');
-const R = require('../js/core/reader.js');
+const R = require('../js/core/solve.js');
 
 // cells: [[x, text], ...] per line, top to bottom, 12 pt apart.
 function page(lines, y0 = 760) {
@@ -36,12 +36,12 @@ module.exports = async function run() {
     t.ok('auto reads a plain statement at 100%', r.rows.length === 8 && r.score.ok === 8 && r.strategy === 'auto' && r.accept === 'silent', `${r.rows.length} rows, ${r.strategy}`);
   }
   {
-    // Labels the synonym table does not know: no header, so nothing is read and the reason says so.
+    // Labels the synonym table does not know: the header is optional, so geometry and the balance equation read it.
+    // (Before the universal reader: 0 rows, "No header found", mapping screen.)
     const s = statement(['On', 'What', 'Paid', 'Got', 'Left']);
     const r = R.readStatement(s.pages, null);
-    t.eq('unknown labels: 0 rows', r.rows.length, 0);
-    t.eq('unknown labels: reason "No header found"', r.reason, 'No header found');
-    t.eq('unknown labels: opens the mapping screen', r.accept, 'mapping');
+    t.ok('unknown labels: read by geometry at 100%, silently', r.rows.length === 8 && r.score.ok === 8 && r.accept === 'silent', `${r.rows.length} rows, ${r.accept}`);
+    t.ok('unknown labels: debits and credits right', r.rows.every((x, i) => x.debit === s.rows[i].dr && x.credit === s.rows[i].cr && x.balance === s.rows[i].bal));
     // A saved bank profile maps them: read at 100% and applied first.
     const profile = { columnTypes: { On: 'date', What: 'narration', Paid: 'debit', Got: 'credit', Left: 'balance' } };
     const p = R.readStatement(s.pages, profile);
@@ -55,11 +55,10 @@ module.exports = async function run() {
     t.ok('worse profile falls back to auto', r.strategy === 'auto' && r.rows.length === 8, `${r.strategy}, ${r.rows.length} rows`);
   }
   {
-    // Month-first statement: day first gives no valid dates; the profile (or the mapping screen) says mdy.
+    // Month-first statement: a day over 12 decides the order once per document (before: 0 rows until told).
     const s = statement(['Date', 'Narration', 'Withdrawal', 'Deposit', 'Balance'], { mdy: true });
     const auto = R.readStatement(s.pages, null);
-    t.eq('month-first statement, day first: 0 rows', auto.rows.length, 0);
-    t.eq('month-first statement: reason', auto.reason, 'Header found but no dated rows');
+    t.ok('month-first statement: found by itself, 100%', auto.rows.length === 8 && auto.score.ok === 8 && auto.dateOrder === 'mdy' && auto.rows[0].date === '2026-04-13', `${auto.rows.length} rows, ${auto.dateOrder}`);
     const m = R.readStatement(s.pages, { dateOrder: 'mdy' });
     t.ok('month-first statement with dateOrder mdy: 100%', m.rows.length === 8 && m.score.ok === 8 && m.rows[0].date === '2026-04-13', `${m.rows.length} rows, ${m.rows[0] && m.rows[0].date}`);
   }
@@ -69,7 +68,7 @@ module.exports = async function run() {
     const r = R.readStatement(s.pages, null, { options: { join: 'space' } });
     t.eq('manual options win', r.strategy, 'manual');
     // Forcing the header line by its signature.
-    const sig = R.lineSig(L.toLines(s.pages[0])[0]);
+    const sig = R.previewLines(s.pages, 40).lines[0].sig;
     const f = R.readStatement(s.pages, null, { options: { headerLine: sig } });
     t.ok('header forced by line signature', f.rows.length === 8 && f.score.ok === 8, `${sig}`);
   }

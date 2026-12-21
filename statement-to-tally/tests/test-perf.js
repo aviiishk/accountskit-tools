@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const { t } = require('./lib/check');
 const { pagesOf } = require('./lib/real');
-const R = require('../js/core/reader.js');
+const R = require('../js/core/solve.js');
 
 (async () => {
   t.section('perf: 60-page statement');

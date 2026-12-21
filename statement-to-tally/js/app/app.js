@@ -1,7 +1,7 @@
 /* Statement → Tally: the page. Uses the core modules in js/core (window.STT). */
 (() => {
 const STT = window.STT;
-const C = Object.assign({}, STT.normalise, STT.pdfLines, STT.reader, STT.tableReader, STT.party, STT.tallyImport, STT.tallyXml);
+const C = Object.assign({}, STT.normalise, STT.pdfLines, STT.tableReader, STT.solve, STT.party, STT.tallyImport, STT.tallyXml);
 if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = 'lib/pdf.worker.min.js';
 const $ = id => document.getElementById(id);
 const GROUPS = ['Suspense A/c', 'Sundry Creditors', 'Sundry Debtors', 'Indirect Expenses', 'Direct Expenses', 'Indirect Incomes', 'Direct Incomes', 'Purchase Accounts', 'Sales Accounts', 'Cash-in-hand', 'Bank Accounts', 'Bank OD A/c', 'Loans (Liability)', 'Secured Loans', 'Unsecured Loans', 'Loans & Advances (Asset)', 'Current Liabilities', 'Current Assets', 'Duties & Taxes', 'Capital Account', 'Fixed Assets', 'Investments', 'Deposits (Asset)', 'Provisions'];
@@ -129,7 +129,7 @@ async function readPdf(file, password) {
     page.cleanup();
   }
   if (!C.textCount(pages)) { pdfDoc = doc; SRC = null; offerOcr(doc.numPages); return null; }
-  SRC = { kind: 'pdf', pages: pages.map(p => ({ lines: C.toLines(p) })) };
+  SRC = { kind: 'pdf', pages };
   return C.readStatement(SRC.pages, null);
 }
 
@@ -167,8 +167,8 @@ async function runOcr() {
       page.cleanup();
     }
   } finally { await worker.terminate(); }
-  SRC = { kind: 'pdf', pages: pages.map(p => ({ lines: C.toLines(p) })), ocr: true };
-  const res = C.readStatement(SRC.pages, null);
+  SRC = { kind: 'pdf', pages, ocr: true };
+  const res = C.readStatement(SRC.pages, null, { ocr: true });
   res.ocr = true;
   accept(res, (pendingFile && pendingFile.name) || 'scanned.pdf');
 }

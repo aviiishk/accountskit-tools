@@ -7,6 +7,7 @@ const SUITES = [
   ['party', 'run-party-tests.js'],
   ['tokens (A–B)', 'test-tokens.js'],
   ['layout (C–E)', 'test-layout.js'],
+  ['solve (F–G)', 'test-solve.js'],
   ['reader (unit)', 'test-reader.js'],
   ['synthetic', 'test-synthetic.js'],
   ['mapping (core)', 'test-mapping.js'],

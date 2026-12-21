@@ -13,11 +13,18 @@ const SYN = path.join(__dirname, 'synthetic');
 const SHOTS = path.join(__dirname, 'ui-screenshots');
 const visible = sel => `${sel}:not([hidden])`;
 
+// The selects are drawn again after each reading (debounced 150 ms): a choice made on one about to be replaced
+// is lost, so each choice is checked after the redraw and made again if needed.
 async function pickTypes(page, types) {
-  for (const [k, v] of types.entries()) {
-    await page.waitForSelector(`#mapCols select[data-col="${k}"]`);
-    await page.select(`#mapCols select[data-col="${k}"]`, v);
-    await new Promise(r => setTimeout(r, 30));
+  for (let round = 0; round < 5; round++) {
+    for (const [k, v] of types.entries()) {
+      await page.waitForSelector(`#mapCols select[data-col="${k}"]`);
+      if (await page.$eval(`#mapCols select[data-col="${k}"]`, e => e.value) !== v) await page.select(`#mapCols select[data-col="${k}"]`, v);
+      await new Promise(r => setTimeout(r, 30));
+    }
+    await new Promise(r => setTimeout(r, 400));
+    const now = await page.$$eval('#mapCols select', s => s.map(x => x.value));
+    if (types.every((v, k) => now[k] === v)) return;
   }
 }
 const badge = page => page.$eval('#mapBadge', e => ({ cls: e.className, text: e.textContent }));
@@ -43,11 +50,30 @@ module.exports = async function run() {
     await page.evaluate(() => localStorage.clear());
 
     // ---- PDF ----
+    // Unknown column names: read by geometry and the balance equation, straight to the review (before the
+    // universal reader this PDF opened the mapping screen with "No header found").
     await (await page.$('#file')).uploadFile(path.join(SYN, 'mapping-unknown.pdf'));
+    await page.waitForSelector('#review.show', { timeout: 20000 });
+    t.ok('unknown column names: read by itself, no mapping screen', await page.$eval('#mapping', e => e.hidden));
+    t.eq(`unknown column names: ${exp.rows} rows`, await page.$$eval('#tb tr', r => r.length), exp.rows);
+    await page.click('#adjust');
+    await page.waitForSelector(visible('#mapping'));
+    await waitGreen(page);
+    // an option changes the reading live (debounced)
+    await page.select('#mapOpts select[data-opt="dateOrder"]', 'mdy');
+    await page.waitForFunction(() => !/green/.test(document.getElementById('mapBadge').className), { timeout: 5000 });
+    t.ok('"Month first" on a day-first statement: the badge drops', true, (await badge(page)).text);
+    await page.select('#mapOpts select[data-opt="dateOrder"]', 'auto');
+    await waitGreen(page);
+    await page.click('#mapCancel');
+    await page.waitForFunction(() => document.getElementById('mapping').hidden);
+    await page.click('#back');
+    // Day and month could be either way round: the reader cannot decide, so Adjust reading opens and asks.
+    await (await page.$('#file')).uploadFile(path.join(SYN, 'mapping-ambiguous.pdf'));
     await page.waitForSelector(visible('#mapping'), { timeout: 20000 });
-    t.ok('PDF nobody can read: the mapping screen opens by itself', true);
+    t.ok('ambiguous statement: the mapping screen opens by itself', true);
     let b = await badge(page);
-    t.ok('badge: red, "No rows read" with the reason', /red/.test(b.cls) && /No rows read: No header found/.test(b.text), b.text);
+    t.ok('the reason is shown: day and month order', /ambiguous/i.test(await page.$eval('#mapWhy', e => e.textContent)), await page.$eval('#mapWhy', e => e.textContent));
     t.ok('the review screen is not shown', await page.$eval('#review', e => getComputedStyle(e).display === 'none'));
     const hi = await page.$$eval('#mapLines .ml', ls => ls.findIndex(l => /When/.test(l.textContent) && /Info/.test(l.textContent)));
     t.ok('the header line is in the preview', hi >= 0);
@@ -57,22 +83,19 @@ module.exports = async function run() {
     t.ok('header clicked: marked in the preview', await page.$eval(`#mapLines .ml[data-i="${hi}"]`, e => e.classList.contains('hdr')));
     t.eq('header clicked: column bands drawn', await page.$$eval('#mapLines .band', s => s.length), 5);
     await pickTypes(page, types);
-    await waitGreen(page);
-    b = await badge(page);
-    t.ok(`badge: green, "${exp.rows} of ${exp.rows} rows match the balance"`, b.text === `${exp.rows} of ${exp.rows} rows match the balance`, b.text);
-    t.eq('live preview: first 15 rows', await page.$$eval('#mapRows tbody tr', r => r.length), 15);
-    t.eq('band chips say what each column holds', await page.$$eval('#mapLines .band .chip', c => c.map(x => x.textContent)), ['Date', 'Narration', 'Withdrawal', 'Deposit', 'Balance']);
-    // an option changes the reading live (debounced)
-    await page.select('#mapOpts select[data-opt="dateOrder"]', 'mdy');
-    await page.waitForFunction(() => !/green/.test(document.getElementById('mapBadge').className), { timeout: 5000 });
-    t.ok('"Month first" on a day-first statement: the badge drops', true, (await badge(page)).text);
     await page.select('#mapOpts select[data-opt="dateOrder"]', 'dmy');
     await waitGreen(page);
+    b = await badge(page);
+    const amb = exp.ambiguous;
+    t.ok(`badge: green, "${amb.rows} of ${amb.rows} rows match the balance"`, b.text === `${amb.rows} of ${amb.rows} rows match the balance`, b.text);
+    t.eq('live preview: first 15 rows', await page.$$eval('#mapRows tbody tr', r => r.length), 15);
+    t.eq('"Day first": the first row is dated ' + amb.first, await page.$eval('#mapRows tbody tr td.d', e => e.textContent), amb.first.split('-').reverse().join('/'));
+    t.eq('band chips say what each column holds', await page.$$eval('#mapLines .band .chip', c => c.map(x => x.textContent)), ['Date', 'Narration', 'Withdrawal', 'Deposit', 'Balance']);
     await page.screenshot({ path: path.join(SHOTS, 'mapping-pdf.png'), fullPage: true });
     await page.click('#mapUse');
     await page.waitForSelector('#review.show');
     t.ok('"Use this reading": mapping closes, review shows', await page.$eval('#mapping', e => e.hidden));
-    t.eq(`review: ${exp.rows} rows`, await page.$$eval('#tb tr', r => r.length), exp.rows);
+    t.eq(`review: ${amb.rows} rows`, await page.$$eval('#tb tr', r => r.length), amb.rows);
     t.ok('review: balance check passed', await page.$eval('#check', e => e.classList.contains('good')));
     // reopen from the review: the choices are kept; Esc cancels back to the review
     await page.click('#adjust');
@@ -81,7 +104,7 @@ module.exports = async function run() {
     await waitGreen(page);
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => document.getElementById('mapping').hidden);
-    t.ok('Esc closes it, the review is unchanged', await page.$eval('#review', e => e.classList.contains('show')) && (await page.$$eval('#tb tr', r => r.length)) === exp.rows);
+    t.ok('Esc closes it, the review is unchanged', await page.$eval('#review', e => e.classList.contains('show')) && (await page.$$eval('#tb tr', r => r.length)) === exp.ambiguous.rows);
 
     // ---- CSV ----
     await page.click('#back');

@@ -719,9 +719,23 @@ def make_mapping_fixtures(seed=40):
         w.writerow(['', 'Opening Balance', '', '', plain(opening)])
         for r in rows:
             w.writerow([dmy(r['date']), r['narration'], plain(r['debit']) if r['debit'] else '', plain(r['credit']) if r['credit'] else '', plain(r['balance'])])
+    # A statement the reader cannot decide alone: every day and month is 12 or less and both orders run forward
+    # over about the same span (1 Feb, 2 Mar, 3 Apr... or 2 Jan, 3 Feb, 4 Mar...), so it must ask "day or month
+    # first?" in Adjust reading. Printed day first.
+    amb = transactions(22, random.Random(seed + 1), 'kotak', start=date(2026, 2, 1), opening=opening)
+    days = [(d, d + 1) for d in range(1, 12)]
+    for i, r in enumerate(amb):
+        d, m = days[i * len(days) // len(amb)]
+        r['date'] = date(2026, m, d).isoformat()
+    bal = opening
+    for r in amb:
+        bal = round(bal - r['debit'] + r['credit'], 2)
+        r['balance'] = bal
+    render(spec, amb, os.path.join(OUT, 'mapping-ambiguous.pdf'))
     with open(os.path.join(OUT, 'expected-mapping.json'), 'w', encoding='utf-8') as f:
         json.dump({'opening': opening, 'closing': rows[-1]['balance'], 'rows': len(rows), 'csvHeaderRow': 2,
-                   'columns': {'When': 'date', 'Info': 'narration', 'Out': 'debit', 'In': 'credit', 'Left': 'balance'}}, f, indent=1)
+                   'columns': {'When': 'date', 'Info': 'narration', 'Out': 'debit', 'In': 'credit', 'Left': 'balance'},
+                   'ambiguous': {'rows': len(amb), 'opening': opening, 'closing': amb[-1]['balance'], 'first': amb[0]['date']}}, f, indent=1)
 
 
 # ---------------------------------------------------------------- spreadsheets
