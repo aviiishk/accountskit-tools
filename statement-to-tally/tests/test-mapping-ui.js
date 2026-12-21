@@ -144,14 +144,20 @@ module.exports = async function run() {
 
     // ---- CSV ----
     await page.click('#back');
+    // (before step 7 this CSV opened the mapping screen by itself, "No header found"; the universal reader reads it)
     await (await page.$('#file')).uploadFile(path.join(SYN, 'mapping-unknown.csv'));
-    await page.waitForSelector(visible('#mapping'), { timeout: 20000 });
-    t.ok('CSV nobody can read: the mapping screen opens by itself', /No header found/.test((await badge(page)).text));
+    await page.waitForSelector('#review.show', { timeout: 20000 });
+    await new Promise(r => setTimeout(r, 200));
+    t.ok('CSV with unknown labels: read without help, straight to the review', await page.$eval('#mapping', e => e.hidden) && (await page.$$eval('#tb tr', r => r.length)) === exp.rows);
+    await page.click('#adjust');
+    await page.waitForSelector(visible('#mapping'));
+    t.ok('CSV in Adjust reading: green, the header row marked', /^(\d+) of \1 rows match/.test((await badge(page)).text) && (await page.$eval(`#mapLines tr.ml[data-i="${exp.csvHeaderRow}"]`, e => e.classList.contains('hdr'))), (await badge(page)).text);
     t.eq('CSV: the first rows are shown as a table', await page.$$eval('#mapLines tbody tr', r => r.length) >= 20, true);
     await page.click(`#mapLines tr.ml[data-i="${exp.csvHeaderRow}"]`);
     await page.waitForFunction(() => document.querySelectorAll('#mapCols select').length === 5);
     t.eq('CSV header row clicked: the labels', await page.$$eval('#mapCols .mc span', s => s.map(x => x.textContent)), ['When', 'Info', 'Out', 'In', 'Left']);
-    t.ok('CSV: no "Date position" option (PDF only)', !(await page.$('#mapOpts select[data-opt="layout"]')));
+    // (before step 7 the Rows option was PDF only; a sheet now has it too, set to Auto = date at the top)
+    t.ok('CSV: the Rows option, Auto reading from the date down', /Auto \(top\)/.test(await page.$eval('#mapOpts select[data-opt="layout"] option[value="auto"]', e => e.textContent).catch(() => '')));
     await pickTypes(page, types);
     await waitGreen(page);
     await page.screenshot({ path: path.join(SHOTS, 'mapping-csv.png'), fullPage: true });

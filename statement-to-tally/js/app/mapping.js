@@ -7,7 +7,7 @@
    src: { kind: 'pdf', pages } (text items per page, also from OCR) or { kind: 'sheet', sheets: [{name, grid}] }. */
 (() => {
 const STT = window.STT;
-const R = STT.solve, T = STT.tableReader;
+const R = STT.solve, SH = STT.sheets;
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = n => n == null || n === '' ? '' : Number(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -16,7 +16,7 @@ const dmy = d => d ? d.split('-').reverse().join('/') : '';
 const TYPE_LABELS = [['date', 'Date'], ['vdate', 'Value date'], ['narration', 'Narration'], ['ref', 'Ref'], ['txnId', 'Transaction ID'], ['serial', 'Serial no.'], ['debit', 'Withdrawal'], ['credit', 'Deposit'], ['amount', 'Amount'], ['drcr', 'Dr/Cr'], ['balance', 'Balance'], ['ignore', 'Ignore']];
 const typeName = t => (TYPE_LABELS.find(x => x[0] === t) || [0, 'Ignore'])[1];
 const OPTION_SETS = {
-  layout: { label: 'Rows', pdf: true, values: [['auto', 'Auto'], ['top', 'Date at the top'], ['centred', 'Date in the middle'], ['bottom', 'Date at the bottom'], ['gap', 'Split by gaps']] },
+  layout: { label: 'Rows', values: [['auto', 'Auto'], ['top', 'Date at the top'], ['centred', 'Date in the middle'], ['bottom', 'Date at the bottom'], ['gap', 'Split by gaps']] },
   join: { label: 'Wrapped narration', values: [['auto', 'Auto'], ['none', 'Join directly'], ['space', 'Add a space']] },
   dateOrder: { label: 'Date format', values: [['auto', 'Auto'], ['dmy', 'Day first'], ['mdy', 'Month first']] },
   swap: { label: 'Debit and credit', values: [['auto', 'Auto'], ['swap', 'Swap']] }
@@ -50,7 +50,8 @@ function close() {
 // The options the reader takes (Auto values left out).
 function readerOptions() {
   const o = st.opts, out = {};
-  if (st.src.kind === 'pdf') { if (o.headerLine) out.headerLine = o.headerLine; if (o.layout !== 'auto') out.layout = o.layout; if (o.bounds && o.bounds.length) out.bounds = o.bounds.slice(); }
+  if (o.layout !== 'auto') out.layout = o.layout;
+  if (st.src.kind === 'pdf') { if (o.headerLine) out.headerLine = o.headerLine; if (o.bounds && o.bounds.length) out.bounds = o.bounds.slice(); }
   else { if (o.headerRow != null) out.headerRow = o.headerRow; if (o.sheet) out.sheet = o.sheet; }
   if (Object.keys(o.columnTypes).length) out.columnTypes = Object.assign({}, o.columnTypes);
   if (o.join !== 'auto') out.join = o.join;
@@ -70,9 +71,10 @@ function run(first) {
       st.model = R.previewLines(st.src.pages, 40, o, { ocr: st.src.ocr });
       st.res = R.readStatement(st.src.pages, null, { options: o, ocr: st.src.ocr });
     } else {
-      st.model = T.previewTable(st.src.sheets, o, 30);
+      // a sheet goes through the same reader; only the view is a table of cells
+      st.model = SH.previewSheet(st.src.sheets, o, 30);
       if (st.opts.sheet == null) st.opts.sheet = st.model.sheet;
-      st.res = T.readTables(st.src.sheets, null, { options: Object.assign({ sheet: st.model.sheet }, o) });
+      st.res = SH.readSheets(st.src.sheets, null, { options: Object.assign({ sheet: st.model.sheet }, o) });
     }
   } catch (e) {
     st.res = null; st.err = e.reason || e.message || String(e);
@@ -100,7 +102,7 @@ function renderOptions() {
 function columns() {
   if (!st.model) return [];
   if (st.src.kind === 'pdf') return st.model.cols.map((c, k) => ({ key: c.str, label: c.str || 'Column ' + (k + 1), type: c.type, x0: c.x0, x1: c.x1 }));
-  return st.model.cols.filter(c => c.label || st.model.rows.some(r => r[c.index])).map(c => ({ key: c.label ? c.label : '#' + c.index, label: c.label || 'Column ' + (c.index + 1), type: c.type, index: c.index }));
+  return st.model.cols.map(c => ({ key: c.key, label: c.label, type: c.type, index: c.index }));
 }
 function renderColumns() {
   const cols = columns();

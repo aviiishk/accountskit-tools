@@ -11,6 +11,7 @@ const SUITES = [
   ['solve (F–G)', 'test-solve.js'],
   ['profiles (H–I)', 'test-profiles.js'],
   ['reader (unit)', 'test-reader.js'],
+  ['sheets (XLSX/CSV)', 'test-sheets.js'],
   ['synthetic', 'test-synthetic.js'],
   ['fuzz', 'fuzz/run.js'],
   ['mapping (core)', 'test-mapping.js'],

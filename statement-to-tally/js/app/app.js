@@ -1,7 +1,7 @@
 /* Statement → Tally: the page. Uses the core modules in js/core (window.STT). */
 (() => {
 const STT = window.STT;
-const C = Object.assign({}, STT.normalise, STT.pdfLines, STT.tableReader, STT.solve, STT.party, STT.tallyImport, STT.tallyXml);
+const C = Object.assign({}, STT.normalise, STT.pdfLines, STT.solve, STT.sheets, STT.party, STT.tallyImport, STT.tallyXml);
 if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = 'lib/pdf.worker.min.js';
 const $ = id => document.getElementById(id);
 const GROUPS = ['Suspense A/c', 'Sundry Creditors', 'Sundry Debtors', 'Indirect Expenses', 'Direct Expenses', 'Indirect Incomes', 'Direct Incomes', 'Purchase Accounts', 'Sales Accounts', 'Cash-in-hand', 'Bank Accounts', 'Bank OD A/c', 'Loans (Liability)', 'Secured Loans', 'Unsecured Loans', 'Loans & Advances (Asset)', 'Current Liabilities', 'Current Assets', 'Duties & Taxes', 'Capital Account', 'Fixed Assets', 'Investments', 'Deposits (Asset)', 'Provisions'];
@@ -79,8 +79,9 @@ function accept(res, fileName) {
 // Built-in profiles and the ones saved with "Use this reading", kept in this browser (localStorage).
 function savedProfiles() { try { return STT.profiles ? STT.profiles.list(localStorage) : null; } catch (e) { return STT.profiles ? STT.profiles.builtins() : null; } }
 function saveProfile(r, options, fileName) {
-  if (!STT.profiles || !r.fingerprint || !SRC || SRC.kind !== 'pdf') return null;
-  const o = Object.assign({}, options); delete o.manual;
+  if (!STT.profiles || !r.fingerprint || !SRC) return null;
+  // (a sheet's header row is saved as the line the reader used, like a PDF's)
+  const o = Object.assign({}, SRC.kind === 'sheet' ? r.options : options); delete o.manual; delete o.sheet; delete o.headerRow;
   try { return STT.profiles.save(localStorage, { fingerprint: r.fingerprint, options: o, name: (r.meta && r.meta.bank) || fileName.replace(/\.[^.]+$/, '').replace(/\d{4,}/g, '…') }); }
   catch (e) { toast('This browser could not save the reading.'); return null; }
 }
@@ -170,7 +171,7 @@ async function readPdf(file, password) {
 async function readSheet(file) {
   const sheets = C.workbookSheets(XLSX, new Uint8Array(await file.arrayBuffer()), file.name);
   SRC = { kind: 'sheet', sheets };
-  return C.readTables(sheets, null);
+  return C.readSheets(sheets, savedProfiles());
 }
 
 // ---------- scanned PDFs: OCR with tesseract.js (lib/tesseract, loaded only when asked) ----------

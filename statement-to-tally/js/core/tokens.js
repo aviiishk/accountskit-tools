@@ -180,9 +180,26 @@
         return;
       }
       const parts = String(cell).split(/\r?\n/).map(norm).filter(Boolean);
-      parts.forEach((p, i) => out.push({ page, x0: c * CELL_W + 2, x1: c * CELL_W + w - 2, y: -r * ROW_H - i * (ROW_H / Math.max(2, parts.length)) * 0.01, h: 8, text: p, src: 'cell', row: r, col: c, sub: i }));
+      parts.forEach((p, i) => out.push({ page, x0: c * CELL_W + 2, x1: c * CELL_W + w - 2, y: -r * ROW_H - i * (ROW_H / Math.max(2, parts.length)) * 0.01, h: 8, text: p, src: 'cell', row: r, col: c, sub: i, merged: w > CELL_W || undefined }));
     }));
+    serialDates(out);
     return out;
+  }
+  // Excel date serials (46113 = 2026-04-01): a whole column of whole numbers between 20000 and 80000 that run in
+  // date order, a day or a few apart, is a date column. The column decides, never a single cell.
+  const serialOf = t => { const v = typeof t.raw === 'number' ? t.raw : /^\d{5}$/.test(t.text) ? +t.text : NaN; return Number.isInteger(v) && v > 20000 && v < 80000 ? v : null; };
+  function serialDates(toks) {
+    const byCol = {};
+    for (const t of toks) (byCol[t.col] = byCol[t.col] || []).push(t);
+    for (const list of Object.values(byCol)) {
+      const vals = list.map(serialOf);
+      const ser = vals.filter(v => v != null);
+      if (ser.length < 2 || ser.length < list.length * 0.6) continue;
+      const steps = ser.slice(1).map((v, i) => v - ser[i]);
+      const up = steps.filter(s => s >= 0 && s <= 40).length, down = steps.filter(s => s <= 0 && s >= -40).length;
+      if (Math.max(up, down) < steps.length * 0.9) continue;
+      list.forEach((t, i) => { if (vals[i] != null) { t.raw = new Date(1899, 11, 30 + vals[i]); t.text = t.raw; } });
+    }
   }
 
   // Stage B for a token list (in place): kind and parsed values. Neighbouring pieces of one date ("01" "Nov"
@@ -198,7 +215,8 @@
       const v = t.raw;
       return Number.isInteger(v) && Math.abs(v) < 1e8 ? { k: 'int', num: { value: Math.abs(v), sign: v < 0 ? -1 : 0, dec: -1 }, serial: v > 20000 && v < 80000 } : { k: 'amount', num: { value: Math.abs(v), sign: v < 0 ? -1 : 0, dec: 2 } };
     }
-    if (t.src === 'cell' && /^\d{5}(\.\d+)?$/.test(String(t.text).trim())) {
+    // (five digits in a CSV cell may be a date serial: serialDates decides by the column; "12000.00" is an amount)
+    if (t.src === 'cell' && /^\d{5}$/.test(String(t.text).trim())) {
       const v = +t.text;
       return { k: 'int', num: { value: v, sign: 0, dec: -1 }, serial: v > 20000 && v < 80000 };
     }

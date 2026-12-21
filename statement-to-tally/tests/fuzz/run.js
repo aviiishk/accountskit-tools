@@ -1,5 +1,6 @@
 // The fuzz suite: random statements (tests/fuzz/gen.py) read by the universal reader and compared with their truth.
 //   node tests/fuzz/run.js [--n 300] [--from 1] [--seed 123] [--verbose]      (npm run fuzz -- --n 5000)
+// Every seed is read twice: as the PDF and as an XLSX/CSV file of the same statement (tests/fuzz/sheets.js).
 // Pass: no silent wrong output (a statement accepted silently, or an unverified one, whose rows differ from the
 // truth), and at least 99% read fully automatically. Statements nothing can decide must open Adjust reading.
 // Failures are written to tests/fuzz/failures/ (git-ignored). Seeds in tests/fuzz/regressions.json always run.
@@ -9,6 +10,7 @@ const { execFileSync } = require('child_process');
 const { t } = require('../lib/check');
 const { pagesOf } = require('../lib/real');
 const R = require('../../js/core/solve.js');
+const SF = require('./sheets.js');
 
 const DIR = __dirname;
 const OUT = path.join(DIR, 'out');
@@ -66,6 +68,17 @@ async function check(seed) {
   if (ocr) pages = asOcr(pages, seed);
   let res;
   try { res = R.readStatement(pages, null, { ocr }); } catch (e) { return { seed, verdict: 'flagged', why: 'threw: ' + e.message, accept: 'error', truth }; }
+  return judge(seed, truth, res, ocr);
+}
+// The same statement as an XLSX or CSV file (tests/fuzz/sheets.js), read like an upload.
+function checkSheet(seed) {
+  const made = SF.makeSheet(JSON.parse(fs.readFileSync(path.join(OUT, `fz-${seed}.json`), 'utf8')), seed);
+  let res;
+  try { res = SF.readSheet(made); } catch (e) { return { seed, verdict: 'flagged', why: 'threw: ' + e.message, accept: 'error', truth: made.truth, sheet: made.name }; }
+  return Object.assign(judge(seed, made.truth, res, false), { sheet: made.name });
+}
+// A reading against the truth: 'auto' (right, or rightly sent to Adjust reading), 'flagged', 'silentWrong'.
+function judge(seed, truth, res, ocr) {
   const diffs = [];
   const want = truth.rows, got = res.rows;
   if (got.length !== want.length) diffs.push(`rows ${got.length} want ${want.length}`);
@@ -106,26 +119,31 @@ async function run(report = []) {
   t.section(`Fuzz: ${seeds.length} statements` + (reg.length ? ` (${reg.length} regression seeds)` : ''));
   try { generate(seeds); } catch (e) { t.skip('fuzz', 'could not generate (python + reportlab needed): ' + e.message); return report; }
   fs.mkdirSync(FAIL, { recursive: true });
-  const n = { auto: 0, flagged: 0, silentWrong: 0 };
-  const flagged = [], wrong = [];
-  const t0 = Date.now();
-  for (const s of seeds) {
-    const r = await check(s);
-    n[r.verdict]++;
-    if (r.verdict !== 'auto') {
-      (r.verdict === 'silentWrong' ? wrong : flagged).push(r);
-      fs.writeFileSync(path.join(FAIL, `fz-${s}.json`), JSON.stringify({ seed: s, verdict: r.verdict, accept: r.accept, layout: r.layout, joiner: r.joiner, ocr: r.ocr, why: r.why, params: r.truth.params }, null, 1));
-    } else if (fs.existsSync(path.join(FAIL, `fz-${s}.json`))) fs.unlinkSync(path.join(FAIL, `fz-${s}.json`));
-    if (o.verbose && r.verdict !== 'auto') t.log(`    seed ${s}: ${r.verdict} (${r.accept}) ${r.why.slice(0, 300)}`);
+  // PDFs, then the same statements as XLSX/CSV files
+  for (const kind of ['pdf', 'sheet']) {
+    const n = { auto: 0, flagged: 0, silentWrong: 0 };
+    const flagged = [], wrong = [];
+    const t0 = Date.now();
+    for (const s of seeds) {
+      const r = kind === 'pdf' ? await check(s) : checkSheet(s);
+      n[r.verdict]++;
+      const ff = path.join(FAIL, `fz-${s}${kind === 'pdf' ? '' : '-sheet'}.json`);
+      if (r.verdict !== 'auto') {
+        (r.verdict === 'silentWrong' ? wrong : flagged).push(r);
+        fs.writeFileSync(ff, JSON.stringify({ seed: s, file: r.sheet, verdict: r.verdict, accept: r.accept, layout: r.layout, joiner: r.joiner, ocr: r.ocr, why: r.why, params: r.truth.params, sheet: r.truth.sheet }, null, 1));
+      } else if (fs.existsSync(ff)) fs.unlinkSync(ff);
+      if (o.verbose && r.verdict !== 'auto') t.log(`    ${kind} seed ${s}: ${r.verdict} (${r.accept}) ${r.why.slice(0, 300)}`);
+    }
+    const total = seeds.length;
+    const rate = n.auto / total;
+    const what = kind === 'pdf' ? 'PDF statements' : 'XLSX/CSV statements';
+    t.log(`  ${total} ${what} in ${((Date.now() - t0) / 1000).toFixed(1)} s: ${n.auto} read automatically (${(rate * 100).toFixed(2)}%), ${n.flagged} sent to review/Adjust reading, ${n.silentWrong} silently wrong`);
+    for (const r of wrong.slice(0, 10)) t.log(`    SILENT WRONG ${kind} seed ${r.seed} (${r.accept}, ${r.layout}/${r.joiner}${r.ocr ? ', ocr' : ''}): ${r.why.slice(0, 300)}`);
+    for (const r of flagged.slice(0, o.verbose ? 50 : 5)) t.log(`    flagged ${kind} seed ${r.seed} (${r.accept}${r.correct ? ', output correct' : ''}): ${r.why.slice(0, 200)}`);
+    t.eq(`${what}: no silent wrong output`, n.silentWrong, 0);
+    t.ok(`${what}: at least 99% read fully automatically`, rate >= 0.99, `${(rate * 100).toFixed(2)}%`);
+    report.push({ kind, statements: total, automatic: n.auto, flagged: n.flagged, silentWrong: n.silentWrong, rate: (rate * 100).toFixed(2) + '%' });
   }
-  const total = seeds.length;
-  const rate = n.auto / total;
-  t.log(`  ${total} statements in ${((Date.now() - t0) / 1000).toFixed(1)} s: ${n.auto} read automatically (${(rate * 100).toFixed(2)}%), ${n.flagged} sent to review/Adjust reading, ${n.silentWrong} silently wrong`);
-  for (const r of wrong.slice(0, 10)) t.log(`    SILENT WRONG seed ${r.seed} (${r.accept}, ${r.layout}/${r.joiner}${r.ocr ? ', ocr' : ''}): ${r.why.slice(0, 300)}`);
-  for (const r of flagged.slice(0, o.verbose ? 50 : 5)) t.log(`    flagged seed ${r.seed} (${r.accept}${r.correct ? ', output correct' : ''}): ${r.why.slice(0, 200)}`);
-  t.eq('no silent wrong output', n.silentWrong, 0);
-  t.ok('at least 99% read fully automatically', rate >= 0.99, `${(rate * 100).toFixed(2)}%`);
-  report.push({ statements: total, automatic: n.auto, flagged: n.flagged, silentWrong: n.silentWrong, rate: (rate * 100).toFixed(2) + '%' });
   return report;
 }
 

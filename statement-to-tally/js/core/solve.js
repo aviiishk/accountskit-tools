@@ -392,6 +392,22 @@
       const joined = W.get(x + y) || 0, split = Math.min(W.get(x) || 0, W.get(y) || 0);
       if (joined > split) cut++; else if (split > joined) word++;
     }
+    // a word wrap never leaves room for the next word: a next word that would have fitted on the line means the
+    // text was cut (no space); a short line whose next word would not have fitted is a word wrap
+    const fitVotes = () => {
+      const full = Math.max(...pieceLists.flat().map(p => p.x1 - p.x0));
+      let fit = 0, nofit = 0;
+      for (const [a, b] of pairs) {
+        const w = b.text.match(/^\S+/), cw = (b.x1 - b.x0) / Math.max(1, b.text.length);
+        if (!w || a.page !== b.page) continue;
+        if ((a.x1 - a.x0) + cw * (1 + w[0].length) <= full * 0.99) fit++;
+        else if (a.x1 - a.x0 < 0.9 * full) nofit++;
+      }
+      return { fit, nofit };
+    };
+    // in a spreadsheet the lengths in characters are exact: they decide before the words do (narrations may spell
+    // one name both ways, "AXISBANK" and "AXIS BANK")
+    const cells = pairs.length && pairs.every(([a]) => a.cell);
     // fixed width: different texts cut at exactly the same length (one less where the cut fell on a space that was
     // dropped); lengths only close to each other are word wraps of similar words
     const freq = new Map();
@@ -403,6 +419,11 @@
     // longer than it, as a cut line is the longest)
     const longer = mode ? pairs.filter(([, b]) => b.text.length > mode[0] + 1).length : 0;
     if (mode && mode[1] >= 3 && atMode >= lens.length * 0.8 && distinct >= 3 && (mode[1] >= 5 || longer <= lens.length * 0.1)) return { joiner: 'none', why: 'fixed-width' };
+    if (cells) {
+      const v = fitVotes();
+      if (v.nofit - v.fit >= 2) return { joiner: 'space', why: `cells wrapped before words that did not fit (${v.nofit}:${v.fit})` };
+      if (v.fit - v.nofit >= 2) return { joiner: 'none', why: `cells: next words would have fitted (${v.fit}:${v.nofit})` };
+    }
     if (cut > word) return { joiner: 'none', why: `cut words (${cut}:${word})` };
     if (word > cut) return { joiner: 'space', why: `word wrap (${word}:${cut})` };
     // no word evidence: text cut at a width fills its lines (the pieces before a break reach the column's full
@@ -411,15 +432,7 @@
     const all2 = pieceLists.flat();
     const full = Math.max(...all2.map(p => p.x1 - p.x0));
     const filled = pairs.filter(([a]) => a.x1 - a.x0 >= 0.9 * full).length / pairs.length;
-    // a word wrap never leaves room for the next word: a next word that would have fitted on the line means the
-    // text was cut (no space); a short line whose next word would not have fitted is a word wrap
-    let fit = 0, nofit = 0;
-    for (const [a, b] of pairs) {
-      const w = b.text.match(/^\S+/), cw = (b.x1 - b.x0) / Math.max(1, b.text.length);
-      if (!w || a.page !== b.page) continue;
-      if ((a.x1 - a.x0) + cw * (1 + w[0].length) <= full * 0.99) fit++;
-      else if (a.x1 - a.x0 < 0.9 * full) nofit++;
-    }
+    const { fit, nofit } = fitVotes();
     // with fewer than three wraps between letters or digits this is a guess, and the reading says so
     const matters = pairs.filter(([a, b]) => /[A-Za-z0-9]$/.test(a.text) && /^[A-Za-z0-9]/.test(b.text)).length;
     const unsure = matters > 0 && (pairs.length < 3 || Math.abs(fit - nofit) < 2);
@@ -473,7 +486,8 @@
         if (s > 0 || (s === 0 && ctx.mode === 'signed')) credit = am.value; else if (s < 0) debit = am.value; else { debit = am.value; unsigned = true; }
       }
       const pieces = [];
-      if (R.narration != null) for (const l of ls) { const ts = cell(l, R.narration); if (ts.length) pieces.push({ text: norm(ts.map(t => t.text).join(' ')), x0: ts[0].x0, x1: ts[ts.length - 1].x1, y: l.y, h: l.h, page: l.page }); }
+      // (a spreadsheet cell is as wide as its column whatever it holds: there the text's length is its width)
+      if (R.narration != null) for (const l of ls) { const ts = cell(l, R.narration); if (!ts.length) continue; const text = norm(ts.map(t => t.text).join(' ')); pieces.push(ts.every(t => t.src === 'cell') ? { text, x0: 0, x1: text.length * 5, y: l.y, h: l.h, page: l.page, cell: true } : { text, x0: ts[0].x0, x1: ts[ts.length - 1].x1, y: l.y, h: l.h, page: l.page }); }
       const refParts = R.ref != null ? ls.map(l => textIn(l, R.ref)).filter(Boolean) : [];
       const first = (role) => { if (R[role] == null) return ''; for (const l of ls) { const s = textIn(l, R[role]); if (s) return s; } return ''; };
       const row = {
@@ -568,7 +582,8 @@
       // several labelled amounts on one line ("Opening Balance : 1,000.00   Closing Balance : 2,000.00"): each
       // label takes the first amount to its right
       // amounts written inside a label token ("Opening Balance : 2,601.74")
-      const inText = re => { const m = l.text.match(new RegExp(re.source + '\\s*[:\\-]?\\s*(?:(?:INR|Rs\\.?|₹)\\s*)?(-?\\(?[\\d,]+\\.\\d{1,2}\\)?(?:\\s*(?:Cr|Dr)\\b)?)', 'i')); const n = m && K.amountOf(m[1]); return n ? sval(n) : null; };
+      // (a dash right before the digits is a minus: "Opening Balance -632.63" is an overdraft)
+      const inText = re => { const m = l.text.match(new RegExp(re.source + '\\s*(?::|-(?!\\d))?\\s*(?:(?:INR|Rs\\.?|₹)\\s*)?(-?\\(?[\\d,]+\\.\\d{1,2}\\)?(?:\\s*(?:Cr|Dr)\\b)?)', 'i')); const n = m && K.amountOf(m[1]); return n ? sval(n) : null; };
       if (opening == null && OPENING.test(l.text)) { const v = inText(OPENING); if (v != null) { opening = v; openingFrom = 'summary'; } }
       if (closing == null && CLOSING.test(l.text)) { const v = inText(CLOSING); if (v != null) closing = v; }
       const after = re => { const lab = l.tokens.find(t => re.test(' ' + t.text + ' ')); if (!lab) return null; const a = amts.filter(t => t.x0 >= lab.x0).sort((x, y) => x.x0 - y.x0)[0]; return a && !re.test(' ' + a.text + ' ') ? a : (lab.k === 'amount' ? null : a); };
@@ -623,7 +638,11 @@
     const metaText = M.lines.filter(l => !regLines.has(l)).map(l => l.text).join('\n');
     const meta = MT.detectMeta(metaText, { tableLines: [...regLines].map(l => l.text) });
     const bal = balances(M, ctx, regs);
-    const strategies = opts.strategy && opts.strategy !== 'auto' ? [opts.strategy] : STRATEGIES;
+    // a spreadsheet carries a long narration on to the rows below its row (it has no page to centre a row on):
+    // its rows start at the date ("top") unless Adjust reading says otherwise, and title cells above the first row
+    // belong to no row
+    const sheet = M.lines.length && M.lines.every(l => l.tokens.every(t => t.src === 'cell'));
+    const strategies = opts.strategy && opts.strategy !== 'auto' ? [opts.strategy] : sheet ? ['top'] : STRATEGIES;
     let best = null;
     const seen = new Set();
     for (const strategy of strategies) {
@@ -766,7 +785,9 @@
     return out;
   }
   const colKey = c => c.label || '#' + c.id;
-  function tokensOf(pages, ocr) {
+  // pages: pdf.js/OCR items per page, or (tokens: true) tokens per page already, as K.fromGrid makes for a sheet.
+  function tokensOf(pages, ocr, tokens) {
+    if (tokens) return pages;
     return pages.map((p, i) => {
       const items = Array.isArray(p) ? p : p.items || (p.lines || []).flatMap(l => l.items);
       return ocr ? K.fromOcrItems(items, i + 1) : K.fromItems(items, i + 1);
@@ -776,7 +797,7 @@
   // pages: items per page. profile: saved options (tried first, kept unless auto reads strictly better).
   // extra.options: the mapping screen's choices (always win). extra.ocr: the items are OCR words.
   function readStatement(pages, profile, extra = {}) {
-    const toks = tokensOf(pages, extra.ocr);
+    const toks = tokensOf(pages, extra.ocr, extra.tokens);
     const one = (name, o) => {
       const M = Y.analyse(toks, { headerLine: o.headerLine, dateOrder: o.dateOrder, bounds: o.bounds });
       const opts = toOpts(M, o);
@@ -827,7 +848,7 @@
   }
   // About n lines as the reader sees them, for the mapping screen (see js/app/mapping.js).
   function previewLines(pages, n = 40, opts = {}, extra = {}) {
-    const toks = tokensOf(pages, extra.ocr);
+    const toks = tokensOf(pages, extra.ocr, extra.tokens);
     const M = Y.analyse(toks, { headerLine: opts.headerLine, dateOrder: opts.dateOrder, bounds: opts.bounds });
     const res = readModel(M, toOpts(M, opts));
     const all = M.lines.slice(0, 400);

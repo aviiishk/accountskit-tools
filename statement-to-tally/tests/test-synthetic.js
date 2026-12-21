@@ -7,7 +7,7 @@ const { execFileSync } = require('child_process');
 const { t } = require('./lib/check');
 const { pagesOf } = require('./lib/real');
 const R = require('../js/core/solve.js');
-const T = require('../js/core/table-reader.js');
+const SH = require('../js/core/sheets.js');
 const P = require('../js/core/party.js');
 
 const DIR = path.join(__dirname, 'synthetic');
@@ -21,7 +21,8 @@ function generate() {
 async function read(file, s) {
   const full = path.join(DIR, file);
   if (/\.pdf$/i.test(file)) return R.readStatement(await pagesOf(full, s.password), null);
-  return T.readTables(T.workbookSheets(require('xlsx'), new Uint8Array(fs.readFileSync(full)), file), null);
+  // XLSX/CSV: the same reader as PDFs (cells → tokens → the same stages)
+  return SH.readSheets(SH.workbookSheets(require('xlsx'), new Uint8Array(fs.readFileSync(full)), file), null);
 }
 
 const partyOf = narr => { const x = P.extractParty(narr); return x.ledger ? '@' + x.ledger : x.party; };

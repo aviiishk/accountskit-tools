@@ -5,7 +5,7 @@ const XLSX = require('xlsx');
 const { t } = require('./lib/check');
 const { pagesOf } = require('./lib/real');
 const R = require('../js/core/solve.js');
-const T = require('../js/core/table-reader.js');
+const SH = require('../js/core/sheets.js');
 
 const SYN = path.join(__dirname, 'synthetic');
 
@@ -54,18 +54,22 @@ module.exports = async function run() {
 
   t.section('Mapping (core): CSV with unknown column names');
   {
-    const sheets = T.workbookSheets(XLSX, new Uint8Array(fs.readFileSync(path.join(SYN, 'mapping-unknown.csv'))), 'mapping-unknown.csv');
-    let err = null;
-    try { T.readTables(sheets, null); } catch (e) { err = e; }
-    t.eq('auto: "No header found"', err && err.reason, 'No header found');
-    const pv = T.previewTable(sheets, {});
-    t.ok('preview: first rows as text, no header', pv.headerRow === -1 && pv.rows.length >= 20 && pv.rows[exp.csvHeaderRow][0] === 'When');
+    const sheets = SH.workbookSheets(XLSX, new Uint8Array(fs.readFileSync(path.join(SYN, 'mapping-unknown.csv'))), 'mapping-unknown.csv');
+    // (the table reader before step 7 found no header here; the universal reader finds it from the columns and
+    // reads the CSV like the PDF with the same unknown labels)
+    const auto = SH.readSheets(sheets, null);
+    t.ok(`auto: reads without help, ${exp.rows} rows, 100%`, auto.rows.length === exp.rows && auto.score.ok === auto.score.total && auto.accept === 'silent', `${auto.rows.length} rows ${auto.accept}`);
+    const pv = SH.previewSheet(sheets, {});
+    t.ok('preview: first rows as text, header row found', pv.headerRow === exp.csvHeaderRow && pv.rows.length >= 20 && pv.rows[exp.csvHeaderRow][0] === 'When', `header ${pv.headerRow}`);
+    // a wrong header row picked by hand, then the right one
+    const wrong = SH.previewSheet(sheets, { headerRow: 0 });
+    t.ok('header row picked by hand: the preview follows', wrong.headerRow === 0, `header ${wrong.headerRow}`);
     const opts = { headerRow: exp.csvHeaderRow };
-    const pv2 = T.previewTable(sheets, opts);
+    const pv2 = SH.previewSheet(sheets, opts);
     t.eq('header row picked: labels', pv2.cols.map(c => c.label).join(), 'When,Info,Out,In,Left');
     opts.columnTypes = { '#0': 'date', Info: 'narration', Out: 'debit', '#3': 'credit', Left: 'balance' };
-    t.eq('types set by label or by column number', T.previewTable(sheets, opts).cols.map(c => c.type).join(), 'date,narration,debit,credit,balance');
-    const man = T.readTables(sheets, null, { options: opts });
+    t.eq('types set by label or by column number', SH.previewSheet(sheets, opts).cols.map(c => c.type).join(), 'date,narration,debit,credit,balance');
+    const man = SH.readSheets(sheets, null, { options: opts });
     t.ok(`manual reading: ${exp.rows} rows, 100%`, man.rows.length === exp.rows && man.score.ok === man.score.total && man.strategy === 'manual', `${man.rows.length} rows, ${man.score.ok}/${man.score.total}`);
     t.eq('manual reading: opening', man.opening, exp.opening);
   }

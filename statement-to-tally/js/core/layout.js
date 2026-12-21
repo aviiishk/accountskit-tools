@@ -327,6 +327,8 @@
     for (let i = start - 1; i >= 0 && block.length < 4; i--) {
       const l = lines[i], prev = block[0];
       if (l.page !== prev.page || l.y - prev.y > 1.5 * Math.max(l.h, prev.h) || !isHeaderish(l, cols, true)) break;
+      // in a sheet every row is the same distance apart: a lone cell that is no header word is a title ("Bank name")
+      if (l.tokens.every(t => t.src === 'cell') && l.tokens.length < 2 && !l.tokens.some(t => hintOf(String(t.text)).hint)) break;
       block.unshift(l);
     }
     // the table's tightest usual line pitch (a wrapped narration's lines): header lines set closer than that are
@@ -367,7 +369,8 @@
     if (l.furniture && !stacked && l.page > 1) return false;
     if (l.tokens.some(t => t.k === 'date' || t.k === 'amount')) return false;
     if (!l.tokens.some(t => /[A-Za-z#]/.test(t.text))) return /^[)\s.]+$/.test(l.text) && stacked;
-    const spans = l.tokens.map(t => cols.filter(c => overlap(t, c) > 0).length);
+    // (a merged spreadsheet cell over two columns is a label for both: "Amount" over Withdrawal | Deposit)
+    const spans = l.tokens.map(t => t.merged ? 1 : cols.filter(c => overlap(t, c) > 0).length);
     if (spans.some(n => n > 1)) return false;
     // a header names columns: at least two of its tokens sit over columns (or, stacked, one part of a label)
     const over = l.tokens.filter(t => headerColumn(t, cols)).length;
