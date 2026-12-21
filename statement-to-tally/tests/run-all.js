@@ -8,6 +8,7 @@ const SUITES = [
   ['tokens (A–B)', 'test-tokens.js'],
   ['layout (C–E)', 'test-layout.js'],
   ['solve (F–G)', 'test-solve.js'],
+  ['profiles (H–I)', 'test-profiles.js'],
   ['reader (unit)', 'test-reader.js'],
   ['synthetic', 'test-synthetic.js'],
   ['fuzz', 'fuzz/run.js'],

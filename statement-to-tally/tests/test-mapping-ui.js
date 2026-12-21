@@ -65,6 +65,29 @@ module.exports = async function run() {
     t.ok('"Month first" on a day-first statement: the badge drops', true, (await badge(page)).text);
     await page.select('#mapOpts select[data-opt="dateOrder"]', 'auto');
     await waitGreen(page);
+    // column boundaries: one between each pair of columns; removing one merges two columns, adding it back splits them
+    const bounds = await page.$$eval('#mapLines .bound', h => h.map(x => x.getBoundingClientRect().left + x.getBoundingClientRect().width / 2));
+    t.eq('column boundaries drawn between the 5 columns', bounds.length, 4);
+    await (await page.$('#mapLines .bound[data-b="2"]')).click({ count: 2 });
+    await page.waitForFunction(() => document.querySelectorAll('#mapLines .bound').length === 3 && document.querySelectorAll('#mapCols select').length === 4, { timeout: 5000 });
+    t.ok('boundary removed (double-click): two columns merged into one', true, (await badge(page)).text);
+    const pad = await (await page.$('#mapLines .chips-pad')).boundingBox();
+    await page.mouse.click(bounds[2], pad.y + pad.height / 2, { count: 2 });
+    await page.waitForFunction(() => document.querySelectorAll('#mapLines .bound').length === 4, { timeout: 5000 });
+    await waitGreen(page);
+    t.ok('boundary added back (double-click above the lines): green again', /green/.test((await badge(page)).cls));
+    // the keyboard moves a boundary
+    const before = await page.$eval('#mapLines .bound[data-b="0"]', e => +e.getAttribute('aria-valuenow'));
+    await page.focus('#mapLines .bound[data-b="0"]');
+    await page.keyboard.press('ArrowRight'); await page.keyboard.press('ArrowRight');
+    t.eq('arrow keys move a boundary', await page.$eval('#mapLines .bound[data-b="0"]', e => +e.getAttribute('aria-valuenow')), before + 4);
+    // and so does the mouse: drag a boundary 13 px (10 points) to the right
+    const hb = await (await page.$('#mapLines .bound[data-b="1"]')).boundingBox();
+    const was = await page.$eval('#mapLines .bound[data-b="1"]', e => +e.getAttribute('aria-valuenow'));
+    await page.mouse.move(hb.x + hb.width / 2, hb.y + 40); await page.mouse.down();
+    await page.mouse.move(hb.x + hb.width / 2 + 7, hb.y + 40); await page.mouse.move(hb.x + hb.width / 2 + 13, hb.y + 40); await page.mouse.up();
+    await page.waitForFunction(w => Math.abs(+document.querySelector('#mapLines .bound[data-b="1"]').getAttribute('aria-valuenow') - w - 10) <= 1, { timeout: 5000 }, was);
+    t.ok('dragging a boundary moves it and reads again', true);
     await page.click('#mapCancel');
     await page.waitForFunction(() => document.getElementById('mapping').hidden);
     await page.click('#back');
@@ -105,6 +128,19 @@ module.exports = async function run() {
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => document.getElementById('mapping').hidden);
     t.ok('Esc closes it, the review is unchanged', await page.$eval('#review', e => e.classList.contains('show')) && (await page.$$eval('#tb tr', r => r.length)) === exp.ambiguous.rows);
+    // "Use this reading" saved it: the next statement laid out like this one is read that way, with no questions
+    t.eq('the reading is saved in this browser', await page.evaluate(() => STT.profiles.list(localStorage).filter(p => !p.builtin).length), 1);
+    await page.click('#back');
+    await (await page.$('#file')).uploadFile(path.join(SYN, 'mapping-ambiguous.pdf'));
+    await page.waitForSelector('#review.show', { timeout: 20000 });
+    t.ok('the same layout again: read by the saved reading, straight to the review', await page.$eval('#mapping', e => e.hidden) && (await page.$$eval('#tb tr', r => r.length)) === amb.rows);
+    t.ok('the review says the saved reading was used', /saved for this layout/.test(await page.$eval('#toast', e => e.textContent)), await page.$eval('#toast', e => e.textContent));
+    t.ok('and the balance check passes', await page.$eval('#check', e => e.classList.contains('good')));
+    // export and import
+    const exported = await page.evaluate(() => STT.profiles.exportJSON(localStorage));
+    await page.evaluate(() => localStorage.removeItem(STT.profiles.KEY));
+    const imported = await page.evaluate(text => STT.profiles.importJSON(localStorage, text), exported);
+    t.ok('saved readings export to JSON and import back', imported === 1 && JSON.parse(exported).profiles.length === 1);
 
     // ---- CSV ----
     await page.click('#back');

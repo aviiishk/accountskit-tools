@@ -1,5 +1,7 @@
 /* "Adjust reading": the mapping screen. Shows the statement as the reader sees it, lets the user pick the header
    row, each column's type and the reading options, and previews the result live (debounced 150 ms).
+   Column boundaries can be dragged (or moved with the arrow keys), added by double-clicking the strip above the
+   lines and removed by double-clicking a boundary (or Delete on it).
    STT.mapping.open(src, { options, reason, onUse(res, options), onCancel() }); options: what the user chose before
    (the reader's manual options), or nothing for all Auto.
    src: { kind: 'pdf', pages } (text items per page, also from OCR) or { kind: 'sheet', sheets: [{name, grid}] }. */
@@ -28,7 +30,7 @@ function open(src, cb = {}) {
   st = {
     src, cb, prevFocus: document.activeElement,
     // only what the user chose; everything else stays Auto
-    opts: { headerLine: o.headerLine, headerRow: o.headerRow, sheet: o.sheet, columnTypes: Object.assign({}, o.columnTypes || {}), layout: o.layout || 'auto', join: o.join || 'auto', dateOrder: o.dateOrder || 'auto', swap: o.swap ? 'swap' : 'auto' }
+    opts: { headerLine: o.headerLine, headerRow: o.headerRow, sheet: o.sheet, columnTypes: Object.assign({}, o.columnTypes || {}), layout: o.layout || 'auto', join: o.join || 'auto', dateOrder: o.dateOrder || 'auto', swap: o.swap ? 'swap' : 'auto', bounds: o.bounds ? o.bounds.slice() : null }
   };
   $('mapWhy').textContent = cb.reason ? cb.reason + '. Pick the header row and what each column holds; the preview updates as you go.' : 'Pick the header row and what each column holds; the preview updates as you go.';
   $('mapping').hidden = false;
@@ -48,7 +50,7 @@ function close() {
 // The options the reader takes (Auto values left out).
 function readerOptions() {
   const o = st.opts, out = {};
-  if (st.src.kind === 'pdf') { if (o.headerLine) out.headerLine = o.headerLine; if (o.layout !== 'auto') out.layout = o.layout; }
+  if (st.src.kind === 'pdf') { if (o.headerLine) out.headerLine = o.headerLine; if (o.layout !== 'auto') out.layout = o.layout; if (o.bounds && o.bounds.length) out.bounds = o.bounds.slice(); }
   else { if (o.headerRow != null) out.headerRow = o.headerRow; if (o.sheet) out.sheet = o.sheet; }
   if (Object.keys(o.columnTypes).length) out.columnTypes = Object.assign({}, o.columnTypes);
   if (o.join !== 'auto') out.join = o.join;
@@ -57,7 +59,8 @@ function readerOptions() {
   return out;
 }
 
-function schedule() { clearTimeout(st.timer); st.timer = setTimeout(() => run(false), 150); }
+// the preview follows within 150 ms of a change: a short pause, then the reading (tens of ms for most statements)
+function schedule() { clearTimeout(st.timer); st.timer = setTimeout(() => run(false), 60); }
 function run(first) {
   if (!st) return;
   const o = readerOptions();
@@ -74,7 +77,8 @@ function run(first) {
   } catch (e) {
     st.res = null; st.err = e.reason || e.message || String(e);
   }
-  renderColumns(); renderSource(); renderResult();
+  // (while a boundary is dragged the statement is not redrawn: the handle under the pointer must stay)
+  renderColumns(); if (!st.dragging) renderSource(); renderResult();
   if (first) renderOptions();
 }
 
@@ -111,9 +115,11 @@ function renderSource() {
     const m = st.model, cols = columns();
     const w = Math.ceil(m.width * SCALE) + 16;
     const bands = cols.map(c => `<div class="band t-${c.type}" style="left:${(c.x0 * SCALE).toFixed(1)}px;width:${Math.max(4, (c.x1 - c.x0) * SCALE).toFixed(1)}px"><span class="chip">${esc(typeName(c.type))}<\/span><\/div>`).join('');
+    // the boundaries between columns, draggable
+    const handles = boundsOf(cols).map((x, i) => `<div class="bound" data-b="${i}" role="slider" tabindex="0" aria-orientation="horizontal" aria-label="Boundary between column ${i + 1} and ${i + 2}" aria-valuemin="0" aria-valuemax="${Math.round(m.width)}" aria-valuenow="${Math.round(x)}" title="Drag to move; double-click to remove" style="left:${(x * SCALE).toFixed(1)}px"><\/div>`).join('');
     const lines = m.lines.map((l, i) => `<div class="ml${i === m.headerIndex ? ' hdr' : ''}" data-i="${i}" role="button" tabindex="0" aria-pressed="${i === m.headerIndex}" aria-label="${esc((i === m.headerIndex ? 'Header row: ' : 'Mark as the header row: ') + l.text)}" title="${i === m.headerIndex ? 'Header row' : 'This is the header row'}">${l.items.map(it => `<span style="left:${(it.x0 * SCALE).toFixed(1)}px">${esc(it.str)}<\/span>`).join('')}<\/div>`).join('');
     box.className = 'map-lines pdf';
-    box.innerHTML = `<div class="canvas" style="width:${w}px">${bands}<div class="chips-pad"><\/div>${lines}<\/div>`;
+    box.innerHTML = `<div class="canvas" style="width:${w}px">${bands}${handles}<div class="chips-pad"><\/div>${lines}<\/div>`;
   } else {
     const m = st.model;
     const width = Math.max(0, ...m.rows.map(r => r.length));
@@ -143,6 +149,28 @@ function renderResult() {
   $('mapMore').textContent = res && res.rows.length > 15 ? `First 15 of ${res.rows.length} rows` : '';
 }
 
+// The x positions between neighbouring columns (the user's, or the middle of the gap between found columns).
+function boundsOf(cols) {
+  if (st.opts.bounds && st.opts.bounds.length) return st.opts.bounds.slice().sort((a, b) => a - b);
+  const out = [];
+  for (let i = 1; i < cols.length; i++) out.push((cols[i - 1].x1 + cols[i].x0) / 2);
+  return out;
+}
+// A new set of boundaries: column types chosen by position no longer apply (those chosen by label still do).
+function setBounds(b) {
+  st.opts.bounds = b.slice().sort((x, y) => x - y);
+  for (const k of Object.keys(st.opts.columnTypes)) if (/^#/.test(k)) delete st.opts.columnTypes[k];
+}
+function moveHandle(i, x) {
+  const b = boundsOf(columns());
+  const lo = i > 0 ? b[i - 1] + 4 : 0, hi = i < b.length - 1 ? b[i + 1] - 4 : (st.model ? st.model.width : x);
+  b[i] = Math.max(lo, Math.min(hi, x));
+  setBounds(b);
+  const h = $('mapLines').querySelector(`.bound[data-b="${i}"]`);
+  if (h) { h.style.left = (b[i] * SCALE).toFixed(1) + 'px'; h.setAttribute('aria-valuenow', Math.round(b[i])); }
+  schedule();
+}
+
 // ---------- events ----------
 function pickHeader(i) {
   if (st.src.kind === 'pdf') {
@@ -153,7 +181,30 @@ function pickHeader(i) {
   run(false);
 }
 function wire() {
-  $('mapLines').addEventListener('click', e => { const l = e.target.closest('.ml'); if (l && st) pickHeader(+l.dataset.i); });
+  $('mapLines').addEventListener('click', e => { if (e.target.closest('.bound') || drag.moved) return; const l = e.target.closest('.ml'); if (l && st) pickHeader(+l.dataset.i); });
+  // column boundaries: drag, arrow keys, double-click
+  const xOf = e => { const c = $('mapLines').querySelector('.canvas'); return (e.clientX - c.getBoundingClientRect().left) / SCALE; };
+  const drag = { i: -1, moved: false };
+  $('mapLines').addEventListener('pointerdown', e => { const h = e.target.closest('.bound'); if (!h || !st) return; e.preventDefault(); drag.i = +h.dataset.b; drag.moved = false; h.setPointerCapture(e.pointerId); h.classList.add('on'); st.dragging = true; });
+  $('mapLines').addEventListener('pointermove', e => { if (drag.i < 0 || !st) return; drag.moved = true; moveHandle(drag.i, xOf(e)); });
+  // (a press without a move redraws nothing, so a double-click lands on the same handle)
+  const end = e => { if (drag.i < 0) return; drag.i = -1; const moved = drag.moved; setTimeout(() => { drag.moved = false; }, 0); if (st) { st.dragging = false; if (moved) { clearTimeout(st.timer); run(false); } } };
+  $('mapLines').addEventListener('pointerup', end);
+  $('mapLines').addEventListener('pointercancel', end);
+  $('mapLines').addEventListener('dblclick', e => {
+    if (!st || st.src.kind !== 'pdf') return;
+    const h = e.target.closest('.bound'), b = boundsOf(columns());
+    if (h) { b.splice(+h.dataset.b, 1); setBounds(b); }
+    // (a new boundary: double-click the strip of column names above the lines, so a line is not picked as header)
+    else if (e.target.closest('.chips-pad')) { const x = xOf(e); if (b.some(v => Math.abs(v - x) < 4)) return; b.push(x); setBounds(b); }
+    else return;
+    e.preventDefault(); run(false);
+  });
+  $('mapLines').addEventListener('keydown', e => {
+    const h = e.target.closest('.bound');
+    if (h && st && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); const i = +h.dataset.b; moveHandle(i, boundsOf(columns())[i] + (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 10 : 2)); }
+    if (h && st && (e.key === 'Delete' || e.key === 'Backspace')) { e.preventDefault(); const b = boundsOf(columns()); b.splice(+h.dataset.b, 1); setBounds(b); run(false); }
+  });
   $('mapLines').addEventListener('keydown', e => { const l = e.target.closest('.ml'); if (l && st && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); pickHeader(+l.dataset.i); const again = $('mapLines').querySelector(`.ml[data-i="${l.dataset.i}"]`); if (again) again.focus(); } });
   $('mapCols').addEventListener('change', e => {
     const s = e.target.closest('select[data-col]'); if (!s || !st) return;

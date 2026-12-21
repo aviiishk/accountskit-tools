@@ -70,7 +70,37 @@ function accept(res, fileName) {
   if (!res.rows.length || res.accept === 'mapping') { if (openMapping(res, fileName, true)) return; if (!res.rows.length) { noRows(res); return; } }
   start(res, fileName);
   msg('');
+  if (res.profile && !res.profile.builtin) toast(`Read the way you saved for this layout (${res.profile.name})`);
 }
+
+// ---------- saved readings (js/core/profiles.js) ----------
+// Built-in profiles and the ones saved with "Use this reading", kept in this browser (localStorage).
+function savedProfiles() { try { return STT.profiles ? STT.profiles.list(localStorage) : null; } catch (e) { return STT.profiles ? STT.profiles.builtins() : null; } }
+function saveProfile(r, options, fileName) {
+  if (!STT.profiles || !r.fingerprint || !SRC || SRC.kind !== 'pdf') return null;
+  const o = Object.assign({}, options); delete o.manual;
+  try { return STT.profiles.save(localStorage, { fingerprint: r.fingerprint, options: o, name: (r.meta && r.meta.bank) || fileName.replace(/\.[^.]+$/, '').replace(/\d{4,}/g, '…') }); }
+  catch (e) { toast('This browser could not save the reading.'); return null; }
+}
+function profileNote() {
+  const n = (() => { try { return STT.profiles ? STT.profiles.list(localStorage).filter(p => !p.builtin).length : 0; } catch (e) { return 0; } })();
+  $('profNote').textContent = '"Use this reading" also saves it for statements laid out like this one.' + (n ? ` Saved in this browser: ${n}.` : '');
+}
+$('profExport').onclick = () => {
+  try {
+    const text = STT.profiles.exportJSON(localStorage);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+    a.download = 'statement-readings.json'; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  } catch (e) { toast('Could not export: ' + (e.message || e)); }
+};
+$('profImport').onchange = async e => {
+  const f = e.target.files && e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  try { const n = STT.profiles.importJSON(localStorage, await f.text()); toast(n ? `Imported ${n} saved reading${n > 1 ? 's' : ''}` : 'No readings in that file'); profileNote(); }
+  catch (x) { toast(x.message || String(x)); }
+};
 
 // ---------- "Adjust reading" (js/app/mapping.js) ----------
 let SRC = null; // what was last read: { kind: 'pdf', pages } or { kind: 'sheet', sheets }, kept for the mapping screen
@@ -78,13 +108,15 @@ function openMapping(res, fileName, auto) {
   if (!SRC || !STT.mapping) return false;
   const reviewing = !auto && S.rows.length;
   msg('');
+  profileNote();
   STT.mapping.open(SRC, {
     options: S.read && S.read.manual && reviewing ? S.read.manual : null,
     reason: res && res.reason,
     onUse: (r, options) => {
       r.ocr = SRC.ocr; r.manual = options;
+      const saved = saveProfile(r, options, fileName);
       start(r, fileName);
-      toast(`Reading applied: ${r.score.ok} of ${r.score.total} rows match the balance`);
+      toast(`Reading applied: ${r.score.ok} of ${r.score.total} rows match the balance` + (saved ? '. Saved for statements laid out like this.' : ''));
       activity('Reading adjusted', `${r.rows.length} rows · ${r.score.ok} of ${r.score.total} match`, null, 'file');
     },
     onCancel: () => {
@@ -130,7 +162,7 @@ async function readPdf(file, password) {
   }
   if (!C.textCount(pages)) { pdfDoc = doc; SRC = null; offerOcr(doc.numPages); return null; }
   SRC = { kind: 'pdf', pages };
-  return C.readStatement(SRC.pages, null);
+  return C.readStatement(SRC.pages, savedProfiles());
 }
 
 async function readSheet(file) {
@@ -168,7 +200,7 @@ async function runOcr() {
     }
   } finally { await worker.terminate(); }
   SRC = { kind: 'pdf', pages, ocr: true };
-  const res = C.readStatement(SRC.pages, null, { ocr: true });
+  const res = C.readStatement(SRC.pages, savedProfiles(), { ocr: true });
   res.ocr = true;
   accept(res, (pendingFile && pendingFile.name) || 'scanned.pdf');
 }

@@ -149,6 +149,8 @@
       const sc = { bal: find('balance') };
       if (find('debit') != null || find('credit') != null) Object.assign(sc, { mode: 'dc', D: find('debit'), C: find('credit') });
       else { const A = find('amount'), X = find('drcr'); Object.assign(sc, { A, X, mode: X != null ? 'drcr' : signedAny(A) ? 'signed' : 'unsigned' }); }
+      // the money columns chosen by hand, the balance not: still found by the equation among the other numbers
+      if (sc.bal == null) for (const bal of nums) consider({ ...sc, bal });
       consider(sc);
     } else {
       for (const bal of nums) {
@@ -805,7 +807,11 @@
     // auto replaces the profile only when strictly better: accepted more readily, a higher score, or (equal
     // scores) narrations that look more whole
     const q = r => (r.quality != null ? r.quality : (r.quality = narrationQuality(r.rows)));
-    if (!best || RANK[auto.accept] > RANK[best.accept] || (RANK[auto.accept] === RANK[best.accept] && (auto.score.value > best.score.value || (auto.score.value === best.score.value && q(auto) > q(best))))) {
+    // (a reading the balances check always beats one they cannot)
+    const autoBetter = () => !!auto.verified !== !!best.verified ? !!auto.verified
+      : RANK[auto.accept] !== RANK[best.accept] ? RANK[auto.accept] > RANK[best.accept]
+        : auto.score.value !== best.score.value ? auto.score.value > best.score.value : q(auto) > q(best);
+    if (!best || autoBetter()) {
       if (best) auto.profileBeaten = best.profile;
       best = auto;
     }

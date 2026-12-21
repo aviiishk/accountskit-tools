@@ -146,13 +146,18 @@
     <div class="panel map-src">
       <h3>The statement as read</h3>
       <div class="map-cols" id="mapCols"></div>
-      <p class="hint">Click the line with the column names to make it the header row.</p>
+      <p class="hint">Click the line with the column names to make it the header row. Drag a blue boundary between columns to move it (or use the arrow keys on it); double-click a boundary to remove it, or the strip above the lines to add one.</p>
       <div class="map-lines" id="mapLines"></div>
     </div>
     <div class="panel map-out">
       <h3>Preview <span id="mapBadge" class="score" role="status" aria-live="polite"></span></h3>
       <div class="map-rows"><table id="mapRows"></table></div>
       <p class="hint" id="mapMore"></p>
+      <div class="map-prof">
+        <p class="hint" id="profNote">"Use this reading" also saves it for statements laid out like this one.</p>
+        <button id="profExport" type="button" class="link">Export saved readings</button>
+        <label class="link" for="profImport">Import saved readings</label><input type="file" id="profImport" accept=".json,application/json" class="sr">
+      </div>
     </div>
   </div>
 </section>
@@ -168,6 +173,7 @@
 <script src="js/core/tokens.js"></script>
 <script src="js/core/layout.js"></script>
 <script src="js/core/meta.js"></script>
+<script src="js/core/profiles.js"></script>
 <script src="js/core/solve.js"></script>
 <script src="js/core/reader.js"></script>
 <script src="js/core/table-reader.js"></script>
