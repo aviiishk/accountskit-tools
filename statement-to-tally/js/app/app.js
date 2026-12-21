@@ -56,15 +56,45 @@ async function readFile(file, password) {
     if (name.endsWith('.pdf')) res = await readPdf(file, password);
     else res = await readSheet(file);
     if (!res) return;
-    if (!res.rows.length) { noRows(res); return; }
     $('pw').classList.remove('show');
-    start(res, file.name);
-    msg('');
+    accept(res, file.name);
   } catch (e) {
+    // a file the reader understood but could not read (no header) goes to the mapping screen; anything else is a bug
+    if (e && e.reason) { if (!openMapping({ reason: e.reason }, file.name, true)) noRows({ reason: e.reason, debug: { header: '', after: [] } }); return; }
     console.error(e);
-    if (e && e.reason) { noRows({ reason: e.reason, debug: { header: '', after: [] } }); return; }
     msg(e.message || String(e), true);
   }
+}
+// 1.5: 100% → review silently; 90% or more → review with a note; below 90% or no rows → the mapping screen.
+function accept(res, fileName) {
+  if (!res.rows.length || res.accept === 'mapping') { if (openMapping(res, fileName, true)) return; if (!res.rows.length) { noRows(res); return; } }
+  start(res, fileName);
+  msg('');
+}
+
+// ---------- "Adjust reading" (js/app/mapping.js) ----------
+let SRC = null; // what was last read: { kind: 'pdf', pages } or { kind: 'sheet', sheets }, kept for the mapping screen
+function openMapping(res, fileName, auto) {
+  if (!SRC || !STT.mapping) return false;
+  const reviewing = !auto && S.rows.length;
+  msg('');
+  STT.mapping.open(SRC, {
+    options: S.read && S.read.manual && reviewing ? S.read.manual : null,
+    reason: res && res.reason,
+    onUse: (r, options) => {
+      r.ocr = SRC.ocr; r.manual = options;
+      start(r, fileName);
+      toast(`Reading applied: ${r.score.ok} of ${r.score.total} rows match the balance`);
+      activity('Reading adjusted', `${r.rows.length} rows · ${r.score.ok} of ${r.score.total} match`, null, 'file');
+    },
+    onCancel: () => {
+      if (reviewing) return;
+      // nothing to go back to: the reading as found, or the upload screen with the reason
+      if (res && res.rows && res.rows.length) { start(res, fileName); msg(''); }
+      else noRows(res || {});
+    }
+  });
+  return true;
 }
 // Never fail silently: say why nothing was read.
 function noRows(res) {
@@ -98,12 +128,14 @@ async function readPdf(file, password) {
     pages.push(C.itemsFromTextContent((await page.getTextContent()).items));
     page.cleanup();
   }
-  if (!C.textCount(pages)) { pdfDoc = doc; offerOcr(doc.numPages); return null; }
-  return C.readStatement(pages, null);
+  if (!C.textCount(pages)) { pdfDoc = doc; SRC = null; offerOcr(doc.numPages); return null; }
+  SRC = { kind: 'pdf', pages: pages.map(p => ({ lines: C.toLines(p) })) };
+  return C.readStatement(SRC.pages, null);
 }
 
 async function readSheet(file) {
   const sheets = C.workbookSheets(XLSX, new Uint8Array(await file.arrayBuffer()), file.name);
+  SRC = { kind: 'sheet', sheets };
   return C.readTables(sheets, null);
 }
 
@@ -135,11 +167,10 @@ async function runOcr() {
       page.cleanup();
     }
   } finally { await worker.terminate(); }
-  const res = C.readStatement(pages, null);
+  SRC = { kind: 'pdf', pages: pages.map(p => ({ lines: C.toLines(p) })), ocr: true };
+  const res = C.readStatement(SRC.pages, null);
   res.ocr = true;
-  if (!res.rows.length) { noRows(res); return; }
-  start(res, (pendingFile && pendingFile.name) || 'scanned.pdf');
-  msg('');
+  accept(res, (pendingFile && pendingFile.name) || 'scanned.pdf');
 }
 
 // ---------- state ----------
@@ -147,7 +178,7 @@ function start(res, fileName) {
   const groups = prefs.groups || {};
   S.rows = res.rows.map(r => ({ ...r, ledger: 'Suspense', vtype: '' }));
   S.opening = res.opening; S.closing = res.closing; S.meta = res.meta || {}; S.fileName = fileName; S.warnings = res.warnings || [];
-  S.read = { score: res.score, strategy: res.strategy, accept: res.accept, reason: res.reason, options: res.options, layout: res.layout, join: res.join, sheet: res.sheet, ocr: !!res.ocr };
+  S.read = { score: res.score, strategy: res.strategy, accept: res.accept, reason: res.reason, options: res.options, layout: res.layout, join: res.join, sheet: res.sheet, ocr: !!res.ocr, manual: res.manual || null };
   S.ledgers = { Suspense: { group: 'Suspense A/c', create: true } };
   S.from = S.rows[0].date; S.to = S.rows[S.rows.length - 1].date;
   S.bank = (prefs.banks || {})[S.meta.account] || (S.meta.bank ? S.meta.bank + (S.meta.account ? ' - ' + S.meta.account.slice(-4) : '') : '');
@@ -288,6 +319,9 @@ function renderFigs() {
   } else {
     ch.className = 'bad'; ch.textContent = `${bad} row(s) do not match the statement balance (highlighted). Pick "Balance mismatches" to see them and fix the amounts before exporting.` + (S.warnings || []).filter(w => !/running balance/.test(w)).map(w => ' ' + w).join('');
   }
+  // a reading below 100% may be the reader's fault, not the statement's
+  if (!passed && SRC) ch.insertAdjacentHTML('beforeend', ' <button type="button" class="linkbtn" id="adjust2">Adjust reading<\/button>');
+  $('adjust').hidden = !SRC;
   const sus = S.rows.filter(r => (r.ledger || 'Suspense') === 'Suspense').length;
   $('filter').options[3].textContent = `Still in Suspense (${sus})`;
   $('filter').options[4].textContent = `Balance mismatches (${bad})`;
@@ -526,6 +560,8 @@ $('back').onclick = () => { $('review').classList.remove('show'); $('drop').styl
 
 $('q').oninput = () => { limit = 500; renderRows(); };
 $('filter').onchange = () => { limit = 500; renderRows(); };
+$('adjust').onclick = () => openMapping(null, S.fileName, false);
+$('check').addEventListener('click', e => { if (e.target.id === 'adjust2') openMapping(null, S.fileName, false); });
 $('more').onclick = e => { if (e.target.id === 'moreBtn') { limit = 1e9; renderRows(); } };
 $('all').onchange = () => { const v = $('all').checked; visible().slice(0, limit).forEach(r => r._sel = v); renderRows(); };
 

@@ -198,7 +198,7 @@
   // Returns the dated rows with every text line that could belong to them, page by page.
   function scan(pages, opts = {}) {
     const rows = [];
-    let opening = null, closingStmt = null, cols = null, summaryNext = false, headers = 0;
+    let opening = null, closingStmt = null, cols = null, summaryNext = false, headers = 0, unread = 0;
     const allText = [], pageInfo = [];
     let firstHeader = null;
     for (let p = 0; p < pages.length; p++) {
@@ -292,6 +292,8 @@
         const foot = FOOTER.test(text);
         const ref = get('ref');
         const onlyText = !parseAmount(get('debit')) && !parseAmount(get('credit')) && !parseAmount(get('balance'));
+        // a transaction line whose date could not be read (a wrong date format, a missing Date column)
+        if (!foot && info.open && parseAmount(get('balance')) && (parseAmount(get('debit')) || parseAmount(get('credit')) || parseAmount(get('amount'))) && /\d/.test(dateStr)) unread++;
         if (info.open && !foot && onlyText && (narr || ref)) info.conts.push({ y: line.y, h: line.h, narr, ref, x: get.nx, first: !info.rows.length && !!narr && !DATE_TIME.test(narr) });
         // continuation line of the previous row (layout "top")
         if (lastRow && inTable && gap < line.h * 2.6 && !foot && onlyText) {
@@ -304,7 +306,7 @@
         if (foot || !onlyText || gap > line.h * 4) { inTable = false; lastRow = null; }
       }
     }
-    return { rows, pageInfo, opening, closingStmt, allText, firstHeader, headers };
+    return { rows, pageInfo, opening, closingStmt, allText, firstHeader, headers, unread };
   }
 
   // Layout "centred" when, on most pages with rows, narration text sits above the first dated line
@@ -313,6 +315,64 @@
     const withRows = s.pageInfo.filter(pi => pi.rows.length);
     const above = withRows.filter(pi => pi.conts.some(c => c.first && c.y - pi.firstY <= pi.firstH * 6)).length;
     return withRows.length > 0 && above >= Math.max(1, withRows.length / 2) ? 'centred' : 'top';
+  }
+
+  // Centred layout: which dated row owns each text line of a page. Returns [[cont, row|null], ...].
+  // Lines above the first row go to it and lines below the last row go to that row. The lines between two
+  // dated rows A (above) and B (below) are split once: at a gap clearly wider than the others (the space
+  // between two rows), or else so that A's block reaches as far below its date as above it (the date sits in
+  // the middle of its cell, which may hold a blank line before a "Chq" line). The nearest date alone fails when a long block sits next to a one-line row.
+  // A header, opening-balance, footer or total line between them is a hard split.
+  function centredOwners(pi) {
+    const rows = pi.rows.slice().sort((a, b) => b._y - a._y);
+    const conts = pi.conts.slice().sort((a, b) => b.y - a.y);
+    const out = [];
+    const between = (lo, hi) => pi.ends.some(y => y > lo && y < hi);
+    let ci = 0;
+    // above the first row
+    const above0 = [];
+    while (ci < conts.length && conts[ci].y > rows[0]._y) above0.push(conts[ci++]);
+    for (const c of above0) out.push([c, between(rows[0]._y, c.y) ? null : rows[0]]);
+    const reach = (row, list) => list.length ? Math.max(...list.map(c => c.y)) - row._y : 0;
+    let aboveA = reach(rows[0], above0.filter(c => !between(rows[0]._y, c.y)));
+    for (let k = 0; k < rows.length; k++) {
+      const A = rows[k], B = rows[k + 1];
+      const seg = [];
+      while (ci < conts.length && (!B || conts[ci].y > B._y)) { const c = conts[ci++]; if (c.y < A._y) seg.push(c); else out.push([c, A]); }
+      if (!B) { for (const c of seg) out.push([c, between(c.y, A._y) ? null : A]); break; }
+      // a hard end between them: above the first end is A's, below the last end is B's, in between nobody's
+      const hard = pi.ends.filter(y => y < A._y && y > B._y);
+      if (hard.length) {
+        const top = Math.max(...hard), low = Math.min(...hard);
+        for (const c of seg) out.push([c, c.y > top ? A : c.y < low ? B : null]);
+        aboveA = reach(B, seg.filter(c => c.y < low));
+        continue;
+      }
+      const split = splitSegment(A, seg, B, aboveA);
+      seg.forEach((c, j) => out.push([c, j < split ? A : B]));
+      aboveA = reach(B, seg.slice(split));
+    }
+    return out;
+  }
+  // How many of the lines between A and B (top to bottom) belong to A. aboveA: how far A's block reaches above it.
+  function splitSegment(A, seg, B, aboveA) {
+    const n = seg.length;
+    if (!n) return 0;
+    const ys = [A._y, ...seg.map(c => c.y), B._y];
+    const gaps = ys.slice(1).map((y, j) => ys[j] - y);
+    const order = gaps.map((g, j) => [g, j]).sort((a, b) => b[0] - a[0]);
+    const h = Math.max(1, ...seg.map(c => c.h || 0));
+    // a clear row gap: wider than every other gap by a fifth and by at least a quarter of a line
+    if (gaps.length > 1 && order[0][0] >= order[1][0] * 1.2 && order[0][0] - order[1][0] >= h * 0.25) return order[0][1];
+    // no clear gap: keep A centred on its date; on a tie the nearer date wins
+    let best = 0, bestCost = Infinity;
+    for (let k = 0; k <= n; k++) {
+      const below = k ? A._y - seg[k - 1].y : 0;
+      const near = seg.reduce((m, c, j) => m + ((j < k) !== (A._y - c.y <= c.y - B._y) ? 1 : 0), 0);
+      const cost = Math.abs(below - aboveA) + near * 1e-3;
+      if (cost < bestCost - 1e-9) { bestCost = cost; best = k; }
+    }
+    return best;
   }
 
   // ---------- pass B: give each text line to a row, join narration ----------
@@ -327,13 +387,8 @@
     if (layout === 'centred') {
       for (const pi of s.pageInfo) {
         if (!pi.rows.length) continue;
-        for (const c of pi.conts) {
-          let best = null, bd = Infinity;
-          for (const r of pi.rows) { const d = Math.abs(r._y - c.y); if (d < bd || (d === bd && r._y < best._y)) { bd = d; best = r; } }
-          if (!best || bd > c.h * 6) { if (c.narr) orphans++; continue; }
-          // never carried across a header, opening-balance, footer or total line
-          const lo = Math.min(best._y, c.y), hi = Math.max(best._y, c.y);
-          if (pi.ends.some(y => y > lo && y < hi)) { if (c.narr) orphans++; continue; }
+        for (const [c, best] of centredOwners(pi)) {
+          if (!best || Math.abs(best._y - c.y) > c.h * 6) { if (c.narr) orphans++; continue; }
           const r = byOrig.get(best);
           if (c.narr) parts.get(r).push({ y: c.y, s: c.narr, x: c.x });
           if (c.ref) refs.get(r).push({ y: c.y, s: c.ref });
@@ -374,10 +429,21 @@
     // narration that found no row, and rows with no narration, count against a reading
     res.score.penalties += a.orphans + a.empty;
     res.score.value -= a.orphans + a.empty;
+    addUnread(res, s.unread);
     if (!a.rows.length) {
       res.debug = s.firstHeader || { header: '', after: [] };
       res.reason = !s.headers ? 'No header found' : 'Header found but no dated rows';
     }
+    return res;
+  }
+
+  // Lines with amounts and a date-like cell that did not read as a date are rows the reading lost: they count in
+  // the total as rows that do not match, so "Month first" on a day-first statement cannot score 100%.
+  function addUnread(res, unread) {
+    if (!unread) return res;
+    const sc = res.score, n = res.rows.length;
+    sc.unread = unread; sc.total += unread;
+    sc.value = Math.round((sc.ok / sc.total) * 1000 + n - sc.penalties);
     return res;
   }
 
@@ -409,9 +475,42 @@
     if (best.score.total && best.score.ok < best.score.total && !best.reason) best.reason = "Balances don't add up";
     return best;
   }
+  // Strictly better reading. Equal balance scores are common (the layouts move narration, not amounts), so a tie
+  // goes to the reading whose narrations look like narrations (see narrationQuality); a full tie keeps the earlier
+  // candidate (profile, then auto).
   function better(a, b) {
     if (a.score.value !== b.score.value) return a.score.value > b.score.value;
+    if (a.rows.length && b.rows.length) {
+      const qa = a.quality != null ? a.quality : (a.quality = narrationQuality(a.rows));
+      const qb = b.quality != null ? b.quality : (b.quality = narrationQuality(b.rows));
+      if (qa !== qb) return qa > qb;
+    }
     return false;
+  }
+  // How many rows' narrations look whole, bank-agnostic: the narration starts with a word that starts many
+  // narrations of the statement (UPI, NEFT, IMPS, BY TRANSFER...) or with a known special-ledger / party shape,
+  // and does not start with a broken fragment (a lone letter, digits, "/" or the tail of a date or time).
+  function narrationQuality(rows) {
+    const lead = r => { const m = String(r.narration || '').match(/^[A-Za-z]{2,}/); return m ? m[0].toUpperCase() : ''; };
+    const freq = {};
+    for (const r of rows) { const w = lead(r); if (w) freq[w] = (freq[w] || 0) + 1; }
+    const P = partyModule();
+    let q = 0;
+    for (const r of rows) {
+      const n = String(r.narration || '');
+      if (!n) continue;
+      const w = lead(r);
+      if (w && freq[w] >= 2) q++;
+      if (/^(?:[\d\/:.\-]|[A-Za-z][\/\-:])/.test(n)) q--;
+      if (P) { const x = P.extractParty(n); if (x && (x.ledger || x.party)) q++; }
+    }
+    return q;
+  }
+  // party.js is optional here (loaded after this file in the page, and in Node on demand).
+  function partyModule() {
+    if (typeof module === 'object' && module.exports) { try { return require('./party.js'); } catch (e) { return null; } }
+    const g = typeof globalThis !== 'undefined' ? globalThis : this;
+    return g && g.STT && g.STT.party || null;
   }
 
   // ---------- statement details ----------
@@ -448,24 +547,34 @@
     return meta;
   }
 
-  // The first n lines as the reader sees them, with the detected columns (for the mapping screen).
+  // About n lines as the reader sees them, for the mapping screen: a few lines of context, then the header
+  // (the first one found, or opts.headerLine) and what follows it. cols: the header's columns with their types
+  // (after opts.columnTypes), x0/x1 widened over the values as the reader uses them. headerIndex: the header's
+  // position in lines (-1 when none was found). width: the widest line, in PDF points.
   function previewLines(pages, n = 40, opts = {}) {
-    const out = [];
-    let cols = null;
-    for (let p = 0; p < pages.length && out.length < n; p++) {
+    const all = [];
+    let cols = null, hi = -1;
+    for (let p = 0; p < pages.length && all.length < 400; p++) {
       const lines = Array.isArray(pages[p]) ? toLines(pages[p]) : pages[p].lines;
-      for (let i = 0; i < lines.length && out.length < n; i++) {
-        const hdr = headerFromLines(lines, i, opts);
-        if (hdr && !cols) cols = widenCols(hdr.cols, lines, i + hdr.used);
-        out.push({ page: p + 1, y: lines[i].y, sig: lineSig(lines[i]), header: !!hdr, items: lines[i].items.map(it => ({ x0: it.x0, x1: it.x1, str: it.str })) });
+      for (let i = 0; i < lines.length; i++) {
+        let hdr = null;
+        if (!cols) {
+          hdr = headerFromLines(lines, i, opts);
+          if (hdr) { cols = widenCols(hdr.cols, lines, i + hdr.used); hi = all.length; }
+        }
+        all.push({ page: p + 1, y: lines[i].y, h: lines[i].h, sig: lineSig(lines[i]), text: lineText(lines[i]), header: !!hdr, items: lines[i].items.map(it => ({ x0: it.x0, x1: it.x1, str: it.str })) });
       }
+      if (cols && all.length - hi >= n) break;
     }
-    return { lines: out, cols: cols || [] };
+    const start = hi < 0 ? 0 : Math.max(0, hi - 6);
+    const lines = all.slice(start, start + n);
+    const width = Math.max(1, ...lines.flatMap(l => l.items.map(it => it.x1)));
+    return { lines, cols: (cols || []).map(c => ({ str: c.str, type: c.type || 'other', x0: c.x0, x1: c.x1 })), headerIndex: hi < 0 ? -1 : hi - start, width };
   }
 
   return {
     TYPES, labelKey, classify, isHeader, headerScore, promoteVdate, headerFromLines, finishCols, widenCols, assign, lineSig,
-    FOOTER, OPENING_ROW, wrapGlue, chqToRef, scan, assemble, detectLayout, parsePdfPages, readStatement, readOptions,
-    IFSC_BANKS, BANK_NAMES, detectMeta, previewLines
+    FOOTER, OPENING_ROW, wrapGlue, chqToRef, scan, assemble, centredOwners, detectLayout, parsePdfPages, readStatement, readOptions, narrationQuality,
+    IFSC_BANKS, BANK_NAMES, detectMeta, previewLines, addUnread
   };
 });

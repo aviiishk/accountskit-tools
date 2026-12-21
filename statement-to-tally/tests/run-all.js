@@ -7,8 +7,10 @@ const SUITES = [
   ['party', 'run-party-tests.js'],
   ['reader (unit)', 'test-reader.js'],
   ['synthetic', 'test-synthetic.js'],
+  ['mapping (core)', 'test-mapping.js'],
   ['real statements', 'test-real.js'],
   ['XML goldens', 'test-golden.js'],
+  ['mapping screen', 'test-mapping-ui.js'],
   ['OCR', 'test-ocr.js'],
   ['performance', 'test-perf.js']
 ];

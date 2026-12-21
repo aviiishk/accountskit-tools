@@ -13,11 +13,12 @@
 
   // Every row in the first 60 (and every pair of rows, for a header split over two rows or merged cells)
   // is a header candidate; the best score wins, the earliest on a tie.
-  // opts.headerRow forces the header row index; opts.columnTypes {label: type} overrides labels.
+  // opts.headerRow forces the header row index; opts.columnTypes {label: type} overrides labels ("#3" names the
+  // fourth column, for a column with no label).
   function findHeader(grid, opts = {}) {
-    const ov = {}; for (const [k, v] of Object.entries(opts.columnTypes || {})) ov[labelKey(k)] = v;
-    const type = h => ov[labelKey(h)] || classify(h);
-    const typesOf = row => (row || []).map(c => type(cellText(c)));
+    const ov = {}; for (const [k, v] of Object.entries(opts.columnTypes || {})) ov[/^#\d+$/.test(k) ? k : labelKey(k)] = v;
+    const type = (h, k) => ov['#' + k] || ov[labelKey(h)] || classify(h);
+    const typesOf = row => (row || []).map((c, k) => type(cellText(c), k));
     const cand = [];
     const limit = Math.min(grid.length, 60);
     for (let r = 0; r < limit; r++) {
@@ -30,7 +31,7 @@
         // (a merged top cell only fills its first column: "Amount Withdrawal" | "Deposit" still classify right)
         const width = Math.max((grid[r] || []).length, next.length);
         const labels = Array.from({ length: width }, (_, k) => norm(cellText((grid[r] || [])[k]) + ' ' + cellText(next[k])));
-        const t2 = labels.map(type);
+        const t2 = labels.map((l, k) => type(l, k));
         const s2 = headerScore(t2);
         if (s2 > headerScore(t) && s2 > headerScore(typesOf(next))) cand.push({ hi: r + 1, types: t2, score: s2 + (opts.headerRow === r + 1 ? 100 : 0), labels });
       }
@@ -56,7 +57,7 @@
     const seen = new Set();
     const types = promoteVdate(h.types).map(t => (t && t !== 'other' && t !== 'ignore' && seen.has(t)) ? 'other' : (seen.add(t), t));
     const ix = t => types.indexOf(t);
-    const rows = []; let opening = null, closingStmt = null, lastRow = null, summaryNext = false;
+    const rows = []; let opening = null, closingStmt = null, lastRow = null, summaryNext = false, unread = 0;
     const cell = (row, t) => ix(t) < 0 ? '' : norm(row[ix(t)] instanceof Date ? '' : row[ix(t)]);
     for (let r = hi + 1; r < grid.length; r++) {
       const row = grid[r]; if (!row || !row.some(c => cellText(c) || c instanceof Date)) continue;
@@ -76,6 +77,8 @@
         if (OPENING_ROW.test(rowText)) { const b = parseAmount(cell(row, 'balance')); if (b && opening == null) opening = signed(b); lastRow = null; continue; }
         if (/closing balance/i.test(rowText)) { const b = parseAmount(cell(row, 'balance')); if (b) closingStmt = signed(b); lastRow = null; continue; }
         if (FOOTER.test(rowText)) { lastRow = null; continue; }
+        // amounts and a date-like cell that is not a date: a row this reading lost
+        if (parseAmount(cell(row, 'balance')) && (parseAmount(cell(row, 'debit')) || parseAmount(cell(row, 'credit')) || parseAmount(cell(row, 'amount'))) && /\d/.test(cellText(dv))) { unread++; lastRow = null; continue; }
         if (lastRow && cell(row, 'narration') && !parseAmount(cell(row, 'balance'))) lastRow._parts.push(cell(row, 'narration'));
         continue;
       }
@@ -97,6 +100,7 @@
     const glue = opts.join === 'space' || opts.joinWithSpace ? ' ' : '';
     rows.forEach(r => { r.narration = norm([r.narration, ...r._parts].filter(Boolean).join(glue)); delete r._parts; chqToRef(r); });
     const res = finalize(rows, opening, closingStmt, detectMeta(grid.slice(0, hi).map(r => (r || []).map(cellText).join(' ')).join('\n')), { swap: opts.swap });
+    R.addUnread(res, unread);
     res.headerRow = hi; res.labels = h.labels; res.types = types;
     if (!rows.length) {
       res.debug = { header: h.labels.filter(Boolean).join(' | '), after: grid.slice(hi + 1).map(r => (r || []).map(cellText).filter(Boolean).join(' | ')).filter(Boolean).slice(0, 5) };
@@ -114,7 +118,9 @@
     const tries = [['profile', opts]];
     if (!extra.options && Object.keys(opts).length) tries.push(['auto', {}]);
     if (!profile && !extra.options) tries[0][0] = 'auto';
+    const wanted = extra.options && extra.options.sheet;
     for (const s of sheets) {
+      if (wanted && s.name !== wanted && sheets.some(x => x.name === wanted)) continue;
       for (const [name, o] of tries) {
         let res;
         try { res = parseTable(s.grid, o); } catch (e) { firstErr = firstErr || e; continue; }
@@ -136,5 +142,19 @@
     return wb.SheetNames.map(name => ({ name, grid: XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: true, defval: '' }) }));
   }
 
-  return { findHeader, parseTable, readTables, workbookSheets };
+  // For the mapping screen: the first n rows of a sheet as text, the header row (found, or opts.headerRow) and
+  // each column's label and type. sheet: opts.sheet, else the first sheet with a header, else the first.
+  function previewTable(sheets, opts = {}, n = 30) {
+    let s = sheets.find(x => x.name === opts.sheet);
+    if (!s) s = sheets.find(x => findHeader(x.grid, opts)) || sheets[0];
+    if (!s) return { sheet: '', sheets: [], rows: [], headerRow: -1, cols: [] };
+    const h = findHeader(s.grid, opts);
+    const rows = s.grid.slice(0, n).map(r => (r || []).map(c => c instanceof Date ? c.toISOString().slice(0, 10) : cellText(c)));
+    const width = Math.max(0, ...rows.map(r => r.length), h ? h.labels.length : 0);
+    const types = h ? promoteVdate(h.types) : [];
+    const cols = Array.from({ length: width }, (_, k) => ({ index: k, label: h ? h.labels[k] || '' : '', type: types[k] || 'other' }));
+    return { sheet: s.name, sheets: sheets.map(x => x.name), rows, headerRow: h ? h.hi : -1, cols };
+  }
+
+  return { findHeader, parseTable, readTables, workbookSheets, previewTable };
 });

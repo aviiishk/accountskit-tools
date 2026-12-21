@@ -301,3 +301,55 @@ dialog textarea:focus{outline:none;border-color:var(--blue);box-shadow:var(--rin
   dialog .bar{flex-wrap:wrap;padding:16px}
   dialog .bar h3.grow{flex:1 1 100%;white-space:normal}
 }
+
+/* ---------- Adjust reading (mapping screen) ---------- */
+#mapping{padding:24px 0 32px}
+body.mapping-open #drop,body.mapping-open #banks,body.mapping-open #review{display:none!important}
+.map-opts{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:16px}
+.map-opts .mo{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--slate);min-width:170px}
+.map-grid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:16px;align-items:start}
+@media(max-width:1100px){.map-grid{grid-template-columns:minmax(0,1fr)}}
+.map-cols{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.map-cols .mc{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--slate);width:130px}
+.map-cols .mc span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600;color:var(--navy)}
+.map-lines{margin-top:8px;border:1px solid var(--line);border-radius:10px;overflow:auto;max-height:560px;background:var(--card)}
+.map-lines.pdf .canvas{position:relative;font:11px/18px var(--mono);padding-bottom:4px}
+.map-lines .band{position:absolute;top:0;bottom:0;background:var(--blue-50);border-left:1px solid var(--blue-line);border-right:1px solid var(--blue-line);pointer-events:none}
+.map-lines .band.t-ignore,.map-lines .band.t-other{background:transparent;border-color:var(--line)}
+.map-lines .band .chip,.map-lines.sheet .chip{position:sticky;top:0;display:inline-block;margin:4px 0 0 2px;padding:0 8px;border-radius:999px;background:var(--blue);color:#fff;font:600 11px/18px "Inter",system-ui,sans-serif;white-space:nowrap}
+.map-lines .band.t-ignore .chip,.map-lines .band.t-other .chip,.map-lines.sheet th.t-ignore .chip,.map-lines.sheet th.t-other .chip{background:var(--line-strong);color:var(--navy)}
+.map-lines .chips-pad{height:26px}
+.map-lines.pdf .ml{position:relative;height:18px;cursor:pointer;white-space:pre;color:var(--navy)}
+.map-lines.pdf .ml span{position:absolute;top:0}
+.map-lines .ml:hover{background:rgba(37,99,235,.08)}
+.map-lines .ml:focus-visible{outline:none;box-shadow:inset var(--ring)}
+.map-lines .ml.hdr{background:var(--amber-50);font-weight:700;box-shadow:inset 3px 0 0 var(--amber)}
+.map-lines.sheet table{border-collapse:collapse;font:12px/1.4 var(--mono);white-space:nowrap}
+.map-lines.sheet td,.map-lines.sheet th{padding:4px 8px;border-bottom:1px solid var(--line-2);text-align:left}
+.map-lines.sheet thead th{position:sticky;top:0;background:var(--card);z-index:1}
+.map-lines.sheet tbody th{color:var(--slate);font-weight:400}
+.map-lines.sheet tr.ml{cursor:pointer}
+.map-out .score{font-size:13px;font-weight:600;padding:2px 12px;border-radius:999px;border:1px solid transparent}
+.map-out .score.green{background:var(--green-50);color:var(--green-text);border-color:var(--green-line)}
+.map-out .score.amber{background:var(--amber-50);color:var(--amber-text);border-color:var(--amber-line)}
+.map-out .score.red{background:var(--red-50);color:var(--red);border-color:var(--red-line)}
+.map-rows{overflow:auto;max-height:560px}
+.map-rows table{width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums}
+.map-rows th{text-align:left;color:var(--slate);font-weight:600;padding:4px 6px;border-bottom:1px solid var(--line)}
+.map-rows td{padding:4px 6px;border-bottom:1px solid var(--line-2);vertical-align:top}
+.map-rows .n{text-align:right;white-space:nowrap}
+.map-rows .d{white-space:nowrap}
+.map-rows .nar{overflow-wrap:anywhere}
+.map-rows tr.mis td{background:var(--red-50)}
+.map-rows .okc{color:var(--green-text);text-align:center}
+.map-rows tr.mis .okc{color:var(--red)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+/* the review grid's table rules (min-width, 48px rows, wide first column) do not apply here */
+#mapping table{min-width:0;width:auto}
+#mapping td,#mapping th{height:auto;width:auto;padding:4px 8px}
+#mapping .map-rows table{width:100%;table-layout:fixed}
+#mapping .map-rows th:nth-child(1){width:84px}
+#mapping .map-rows th:nth-child(3),#mapping .map-rows th:nth-child(4),#mapping .map-rows th:nth-child(5){width:84px}
+#mapping .map-rows th:nth-child(6){width:28px}
+#mapping .map-rows td{font-size:12px}
+#mapping .map-lines.sheet th:first-child{width:32px}

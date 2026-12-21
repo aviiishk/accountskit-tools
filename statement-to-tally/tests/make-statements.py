@@ -595,6 +595,29 @@ def make_canara_like(seed=21):
     statement('canara-like', rows, opening, mode)
 
 
+def make_centred_mixed(name, seed, row_gap, chq=False):
+    """Centred layout where long blocks (4-5 lines) sit next to one-line rows. With a small row_gap the gap between
+    rows is barely larger than the line spacing; with row_gap=0 there is no visual gap at all, so only the centring
+    tells which row a line belongs to. The nearest-date rule gives the lower lines of a long block to a short row."""
+    rng = random.Random(seed)
+    opening = 30000.0
+    rows = transactions(30, rng, 'canara', start=date(2026, 10, 1), opening=opening)
+    for i, r in enumerate(rows):
+        if i % 3 == 1:  # a one-line row between long ones
+            if r['credit']:
+                r['narration'], r['party'] = 'CREDIT INTEREST', '@Interest Received'
+            else:
+                r['narration'], r['party'] = 'SMS CHARGES FOR QTR %s' % digits(rng, 4), '@Bank Charges'
+    spec = dict(cols=[('date', 27, 'left'), ('narration', 107, 'left'), ('credit', 390, 'right'), ('debit', 490, 'right'), ('balance', 583, 'right')],
+                header=[[('Date', 44, 'left'), ('Particulars', 167, 'left'), ('Deposits', 390, 'right'), ('Withdrawals', 490, 'right'), ('Balance', 583, 'right')]],
+                wrap=(30, 'chars'), anchor='centre', row_h=10, font=8, chq=chq, row_gap=row_gap,
+                date=lambda iso: [dmy(iso, '-')], amount=indian, balance=indian,
+                top_block=top_block('Sample Bank', 'CNRB0004321'), footer=page_footer, rows_per_page=10,
+                before_rows=lambda doc, y, page, ctx: (doc.text(306, y, 'Opening Balance', 8), doc.text(583, y, indian(opening), 8, 'right'), y - 16)[2] if page == 1 else y)
+    mode = render(spec, rows, os.path.join(OUT, name + '.pdf'))
+    statement(name, rows, opening, mode)
+
+
 def make_federal_like(seed=22):
     """3-line header, dates split over two lines, value date with the time under it, right-aligned narration that wraps
     at spaces, and one row whose date is split across a page break."""
@@ -672,6 +695,33 @@ def make_wrap4():
     rows[5]['party'] = 'ANITA SHARMA'
     make_kotak_like('wrap-4-lines', 31, rows=rows, opening=8000.0, wrap=26)
     assert len(rows[5]['_lines']) >= 4
+
+
+def make_mapping_fixtures(seed=40):
+    """For the mapping-screen UI test: a PDF and a CSV whose column names the synonym table does not know
+    ("When", "Info", "Out", "In", "Left"), so nothing is read until the user maps the columns. Not part of
+    expected.json; their own expected-mapping.json holds the rows."""
+    import csv
+    rng = random.Random(seed)
+    opening = 12000.0
+    rows = transactions(26, rng, 'kotak', start=date(2026, 6, 1), opening=opening)
+    spec = dict(cols=[('date', 40, 'left'), ('narration', 110, 'left'), ('debit', 400, 'right'), ('credit', 470, 'right'), ('balance', 550, 'right')],
+                header=[[('When', 40, 'left'), ('Info', 110, 'left'), ('Out', 400, 'right'), ('In', 470, 'right'), ('Left', 550, 'right')]],
+                wrap=(60, 'chars'), date=lambda iso: [dmy(iso)], amount=indian, balance=indian,
+                top_block=top_block('Sample Bank', 'UTIB0001234'), footer=page_footer, rows_per_page=13,
+                before_rows=lambda doc, y, page, ctx: (doc.text(110, y, 'Opening Balance', 7.5), doc.text(550, y, indian(opening), 7.5, 'right'), y - 12)[2] if page == 1 else y)
+    render(spec, rows, os.path.join(OUT, 'mapping-unknown.pdf'))
+    with open(os.path.join(OUT, 'mapping-unknown.csv'), 'w', newline='', encoding='utf-8') as f:
+        w = csv.writer(f)
+        w.writerow(['Sample Bank statement'])
+        w.writerow([])
+        w.writerow(['When', 'Info', 'Out', 'In', 'Left'])
+        w.writerow(['', 'Opening Balance', '', '', plain(opening)])
+        for r in rows:
+            w.writerow([dmy(r['date']), r['narration'], plain(r['debit']) if r['debit'] else '', plain(r['credit']) if r['credit'] else '', plain(r['balance'])])
+    with open(os.path.join(OUT, 'expected-mapping.json'), 'w', encoding='utf-8') as f:
+        json.dump({'opening': opening, 'closing': rows[-1]['balance'], 'rows': len(rows), 'csvHeaderRow': 2,
+                   'columns': {'When': 'date', 'Info': 'narration', 'Out': 'debit', 'In': 'credit', 'Left': 'balance'}}, f, indent=1)
 
 
 # ---------------------------------------------------------------- spreadsheets
@@ -791,6 +841,8 @@ if __name__ == '__main__':
     make_bob()
     make_canara_like()
     make_federal_like()
+    make_centred_mixed('centred-mixed', 26, 3)
+    make_centred_mixed('centred-tight', 27, 0)
     make_kotak_like('password-protected', 23, password='test123')
     make_wrap4()
     make_one_txn()
@@ -798,6 +850,7 @@ if __name__ == '__main__':
     # 7.6 performance: 60 pages, 3,000 rows
     make_kotak_like('perf-60-pages', 25, n=3000, opening=500000.0, per=50, wrap=46, compact=True)
     make_tables()
+    make_mapping_fixtures()
     make_scanned()
     for s in STATEMENTS:
         s.setdefault('file', s['name'] + '.pdf')

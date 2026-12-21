@@ -4,7 +4,6 @@ statement-to-tally/tests/ui-screenshots/
 node_modules/
 .DS_Store
 Thumbs.db
-statement-to-tally/tests/run-pdf-checks.js
 # Test data derived from the real statements
 statement-to-tally/tests/golden/
 statement-to-tally/tests/real-expectations.json

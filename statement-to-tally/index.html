@@ -50,6 +50,7 @@
   <div class="bar">
     <button id="back" type="button" class="ghost"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>New statement</button>
     <div class="grow"><h1 id="rvTitle">Statement</h1><p class="sub"><span id="rvSub"></span> <span id="fname"></span></p></div>
+    <button id="adjust" type="button" title="Change how the statement is read: header row, columns, wrapped narration">Adjust reading</button>
   </div>
   <div class="figs" id="figs"></div>
   <div id="check" role="status"></div>
@@ -133,6 +134,28 @@
     </aside>
   </div>
 </section>
+
+<section id="mapping" hidden aria-labelledby="mapT">
+  <div class="bar">
+    <div class="grow"><h1 id="mapT">Adjust reading</h1><p class="sub" id="mapWhy"></p></div>
+    <button id="mapCancel" type="button">Cancel</button>
+    <button id="mapUse" type="button" class="pri">Use this reading</button>
+  </div>
+  <div class="map-opts" id="mapOpts"></div>
+  <div class="map-grid">
+    <div class="panel map-src">
+      <h3>The statement as read</h3>
+      <div class="map-cols" id="mapCols"></div>
+      <p class="hint">Click the line with the column names to make it the header row.</p>
+      <div class="map-lines" id="mapLines"></div>
+    </div>
+    <div class="panel map-out">
+      <h3>Preview <span id="mapBadge" class="score" role="status" aria-live="polite"></span></h3>
+      <div class="map-rows"><table id="mapRows"></table></div>
+      <p class="hint" id="mapMore"></p>
+    </div>
+  </div>
+</section>
 </main>
 
 <dialog id="dlg" aria-labelledby="dlgT"><div class="bar"><h3 class="grow" id="dlgT">Tally XML</h3><button id="copy" type="button" class="pri">Copy</button><button id="close" type="button">Close</button></div><textarea id="out" readonly aria-label="XML"></textarea></dialog>
@@ -146,6 +169,7 @@
 <script src="js/core/party.js"></script>
 <script src="js/core/tally-import.js"></script>
 <script src="js/core/tally-xml.js"></script>
+<script src="js/app/mapping.js"></script>
 <script src="js/app/app.js"></script>
 </body>
 </html>

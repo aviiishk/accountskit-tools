@@ -103,5 +103,43 @@ module.exports = async function run() {
     const pv = R.previewLines(s.pages, 40);
     t.ok('first line is marked as the header, columns detected', pv.lines[0].header && pv.cols.length === 5 && pv.cols.map(c => c.type).join() === 'date,narration,debit,credit,balance', pv.cols.map(c => c.type).join());
   }
+
+  t.section('Reader: tie-break and centred blocks');
+  {
+    // Top layout: each row's narration wraps onto one line below it. Read as "centred", the wrapped tail goes to
+    // the next row; both readings balance, so only the narrations tell them apart.
+    const X = [40, 110, 300, 380, 460];
+    const lines = [['Date', 'Narration', 'Withdrawal', 'Deposit', 'Balance'].map((l, k) => [X[k], l])];
+    let bal = 1000;
+    for (let i = 0; i < 8; i++) {
+      bal -= 10;
+      lines.push([[X[0], `${10 + i}/04/2026`], [X[1], `UPI/RAMESHKUM${i}`], [X[2], N.money(10)], [X[4], N.money(bal)]]);
+      lines.push([[X[1], 'AR/SBIN/123456789/UPI']]);
+    }
+    const pages = [page(lines)];
+    const centred = R.readStatement(pages, { layout: 'centred' });
+    t.eq('tie: a "centred" profile on a top-layout statement loses to auto', centred.strategy, 'auto');
+    t.eq('tie: narration kept whole', centred.rows[0].narration, 'UPI/RAMESHKUM0AR/SBIN/123456789/UPI');
+    const forced = R.readStatement(pages, null, { options: { layout: 'centred' } });
+    t.ok('a manual reading still wins outright', forced.strategy === 'manual' && forced.rows[1].narration.startsWith('AR/SBIN'), forced.rows[1].narration);
+    t.ok('narrationQuality ranks whole narrations higher', R.narrationQuality(R.readStatement(pages).rows) > R.narrationQuality(forced.rows));
+  }
+  {
+    // Centred, no visual gap between rows: a 5-line block next to one-line rows. The nearest date would give the
+    // block's last two lines to the one-line row below; centring keeps them with their own date.
+    const X = [40, 110, 300, 380, 460];
+    const lines = [['Date', 'Narration', 'Withdrawal', 'Deposit', 'Balance'].map((l, k) => [X[k], l])];
+    let bal = 1000;
+    const want = [];
+    for (let i = 0; i < 6; i++) {
+      bal -= 10;
+      const row = [[X[0], `${10 + i}/04/2026`], [X[2], N.money(10)], [X[4], N.money(bal)]];
+      if (i % 2) { lines.push([...row, [X[1], 'SMS CHARGES']]); want.push('SMS CHARGES'); continue; }
+      lines.push([[X[1], 'NEFT/A1']], [[X[1], 'B2']], [...row, [X[1], 'C3']], [[X[1], 'D4']], [[X[1], 'E5']]);
+      want.push('NEFT/A1 B2 C3 D4 E5');
+    }
+    const r = R.readStatement([page(lines)], null, { options: { join: 'space' } });
+    t.eq('centred blocks without gaps: every narration whole', r.rows.map(x => x.narration), want);
+  }
 };
 if (require.main === module) module.exports().then(() => t.done());
