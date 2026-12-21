@@ -115,6 +115,8 @@
       <div class="panel">
         <h3>Ledgers &amp; groups</h3>
         <label class="chk"><input type="checkbox" id="autoParty" checked> Use party names from the narration as ledgers (UPI, IMPS, NEFT, NACH, card)</label>
+        <label class="chk"><input type="checkbox" id="titleCase" checked> Write ALL-CAPS party names in Title Case (keeps the ledger names made before)</label>
+        <p class="hint">Set a party ledger on one row and rows with narrations shaped the same follow. <button type="button" class="link" id="shapesExport">Export learned shapes</button> · <label class="link" for="shapesImport">Import</label><input type="file" id="shapesImport" accept=".json,application/json" class="sr"></p>
         <select id="groupAll" aria-label="Move all party ledgers to a group"></select>
         <input id="ledSearch" type="search" placeholder="Find a ledger" aria-label="Find a ledger" hidden>
         <div class="ledgers" id="ledgers"></div>

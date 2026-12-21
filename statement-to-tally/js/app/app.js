@@ -31,13 +31,15 @@ function savePrefs() {
   try {
     const groups = {}; for (const [k, v] of Object.entries(S.ledgers)) groups[k] = v.group;
     const prev = loadPrefs();
-    localStorage.setItem('stt.v1', JSON.stringify({ rules: S.rules, autoParty: S.autoParty, removed: prev.removed, groups: Object.assign(prev.groups || {}, groups), banks: Object.assign(prev.banks || {}, S.meta.account && S.bank ? { [S.meta.account]: S.bank } : {}) }));
+    localStorage.setItem('stt.v1', JSON.stringify({ rules: S.rules, autoParty: S.autoParty, titleCase: S.titleCase, removed: prev.removed, groups: Object.assign(prev.groups || {}, groups), banks: Object.assign(prev.banks || {}, S.meta.account && S.bank ? { [S.meta.account]: S.bank } : {}) }));
   } catch (e) { }
 }
 const prefs = loadPrefs();
 S.rules = prefs.rules || DEFAULT_RULES.slice();
 if (prefs.rules) for (const d of DEFAULT_RULES) if (!prefs.rules.some(r => r.m.toLowerCase() === d.m.toLowerCase()) && !(prefs.removed || []).includes(d.m)) S.rules.push(d);
 S.autoParty = prefs.autoParty !== false;
+// Title Case for ALL-CAPS party names: on unless turned off, so new exports keep the ledger names made before.
+S.titleCase = prefs.titleCase !== false;
 
 // ---------- reading files ----------
 // The pdf.js worker is bundled inline above (window.pdfjsWorker), so no worker file is needed.
@@ -219,7 +221,7 @@ function start(res, fileName) {
   undoStack = [];
   const byRule = mapByRules(), byParty = S.autoParty ? mapParties() : 0;
   S.autoNote = S.autoParty || byRule ? `Ledgers set automatically: ${byParty} by party name, ${byRule} by rules, ${S.rows.filter(r => r.ledger === 'Suspense').length} left in Suspense.` : '';
-  $('autoParty').checked = S.autoParty;
+  $('autoParty').checked = S.autoParty; $('titleCase').checked = S.titleCase;
   S.tallyNote = '';
   if (S.tally) setTimeout(() => { applyTally(false); undoStack = []; $('undo').disabled = true; });
   show();
@@ -466,12 +468,32 @@ function specialLedgerName(kind) {
   for (const n of names) { const t = tallyName(n); if (t) return [t.name, group]; if (known[C.nameKey(n)]) return [known[C.nameKey(n)], group]; }
   return [names[0], group];
 }
+// Narration shapes learned from the party ledgers the user set by hand (Stage J), kept in this browser.
+function learnedShapes() { try { return C.loadShapes(localStorage); } catch (e) { return {}; } }
+const partyOpts = () => ({ learned: learnedShapes(), titleCase: S.titleCase });
+// When a row gets a party ledger by hand, learn where the name sits in its narration and use it for the other
+// Suspense rows shaped the same. Returns how many other rows it filled.
+function learnFrom(r, name) {
+  if (!name || name === 'Suspense' || !r || !r.narration) return 0;
+  const store = learnedShapes(), shape = C.shapeOf(r.narration), before = store[shape];
+  if (!C.learn(store, r.narration, name) || store[shape] === before) return 0;
+  try { C.saveShapes(localStorage, store); } catch (e) { }
+  let n = 0;
+  const o = { learned: store, titleCase: S.titleCase };
+  for (const x of S.rows) {
+    if (x === r || (x.ledger || 'Suspense') !== 'Suspense' || C.shapeOf(x.narration) !== shape) continue;
+    const p = C.extractParty(x.narration, o).party;
+    if (p) { setLedger([x], p); n++; }
+  }
+  return n;
+}
 function mapParties() {
   let n = 0;
   const seen = {}; for (const k of Object.keys(S.ledgers)) seen[k.toLowerCase()] = k;
+  const o = partyOpts();
   for (const r of S.rows) {
     if ((r.ledger || 'Suspense') !== 'Suspense') continue;
-    const x = C.extractParty(r.narration);
+    const x = C.extractParty(r.narration, o);
     if (x.ledger) {
       // the same path as a rule: create the ledger under its group if it is new, then set it
       const [name, group] = specialLedgerName(x.ledger);
@@ -607,7 +629,9 @@ $('tb').addEventListener('change', e => {
     // Apply to the ticked rows too when this row is ticked.
     const targets = r._sel ? S.rows.filter(x => x._sel) : [r];
     setLedger(targets, name);
-    renderFigs(); renderLedgers(); renderList(); if (targets.length > 1) renderRows();
+    const more = targets.length === 1 ? learnFrom(r, name) : 0;
+    if (more) toast(`Learned where the name sits in narrations like this: ${more} more row${more > 1 ? 's' : ''} set`);
+    renderFigs(); renderLedgers(); renderList(); if (targets.length > 1 || more) renderRows();
   } else if (t.classList.contains('vt')) r.vtype = t.value;
   snapshot();
 });
@@ -632,6 +656,21 @@ $('rules').addEventListener('input', e => {
   savePrefs(); snapshot();
 });
 $('rules').addEventListener('click', e => { if (e.target.classList.contains('rx')) { const gone = S.rules[+e.target.closest('.rule').dataset.i]; try { const p = loadPrefs(); p.removed = [...(p.removed || []), gone.m]; localStorage.setItem('stt.v1', JSON.stringify(p)); prefs.removed = p.removed; } catch (x) { } S.rules.splice(+e.target.closest('.rule').dataset.i, 1); renderRules(); savePrefs(); snapshot(); } });
+$('titleCase').onchange = () => { S.titleCase = $('titleCase').checked; savePrefs(); toast(S.titleCase ? 'ALL-CAPS party names will be written in Title Case' : 'Party names will be kept as printed'); };
+$('shapesExport').onclick = () => {
+  try {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([C.exportShapes(localStorage)], { type: 'application/json' }));
+    a.download = 'party-name-shapes.json'; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  } catch (e) { toast('Could not export: ' + (e.message || e)); }
+};
+$('shapesImport').onchange = async e => {
+  const f = e.target.files && e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  try { const n = C.importShapes(localStorage, await f.text()); toast(n ? `Imported ${n} name shape${n > 1 ? 's' : ''}` : 'Nothing new in that file'); }
+  catch (x) { toast(x.message || String(x)); }
+};
 $('autoParty').onchange = () => { S.autoParty = $('autoParty').checked; savePrefs(); toast(S.autoParty ? 'New statements will use party names as ledgers' : 'New statements will start in Suspense'); };
 $('groupAll').onchange = () => {
   const g = $('groupAll').value; if (!g) return;

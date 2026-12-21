@@ -305,7 +305,60 @@
    "COLLECT",
    "REF",
    "UTR",
-   "TXN"
+   "TXN",
+   "ATL",
+   "ATW"
+  ],
+  "remarks": [
+   "SERVICE",
+   "SERVICES",
+   "REMUNERATION",
+   "SALARY",
+   "SAL",
+   "RENT",
+   "FEES",
+   "FEE",
+   "BILL",
+   "BILLS",
+   "PAYMENT",
+   "REFUND",
+   "REVERSAL",
+   "ADVANCE",
+   "REIMBURSEMENT",
+   "EXPENSES",
+   "EXPENSE",
+   "PURCHASE",
+   "INVOICE",
+   "INV",
+   "LOAN",
+   "EMI",
+   "GIFT",
+   "DONATION",
+   "COMMISSION",
+   "BONUS",
+   "INCENTIVE",
+   "STIPEND",
+   "WAGES",
+   "CHARGES",
+   "FROM",
+   "TO",
+   "FOR",
+   "OF",
+   "AND",
+   "THE",
+   "MONTH",
+   "NA",
+   "NIL",
+   "NULL",
+   "OTHERS",
+   "OTHER",
+   "MISC",
+   "TEST",
+   "OK",
+   "DONE",
+   "PAY",
+   "PAID",
+   "SENT"
   ]
  },
  "headerWords": {
@@ -452,6 +505,192 @@
     "code"
    ]
   }
+ },
+ "shapes": {
+  "first": [
+   {
+    "note": "Federal: FT IMPS/IFO/ref (outward IMPS, no name)",
+    "re": "^(?:FT\\s+)?IMPS\\/IFO\\/",
+    "flags": "i",
+    "take": "none"
+   },
+   {
+    "note": "Federal: FT IMPS/IFI/ref/NAME/remark",
+    "re": "^(?:FT\\s+)?IMPS\\/IFI\\/\\d+\\/([^\\/]+)",
+    "flags": "i",
+    "take": "exact"
+   },
+   {
+    "note": "Federal: IFN/ref NAME acct",
+    "re": "^(?:FT\\s+)?IFN\\/\\S+\\s+([A-Za-z][A-Za-z .&]+?)(?=\\s*\\d|$)",
+    "flags": "",
+    "take": "exact"
+   },
+   {
+    "note": "Federal: NFT/ref NAME IFSC",
+    "re": "^(?:FT\\s+)?NFT\\/\\S+\\s+([A-Za-z][A-Za-z .&]+?)(?=\\s*[A-Z]{4}0[A-Z0-9]{2,}|\\s*\\d|$)",
+    "flags": "",
+    "take": "exact"
+   },
+   {
+    "note": "Federal: RTG/ref NAME",
+    "re": "^(?:FT\\s+)?RTG\\/[A-Za-z0-9]*\\d[A-Za-z0-9]*\\s+([A-Za-z][A-Za-z .&]+?)(?=\\s*\\d|$)",
+    "flags": "",
+    "take": "exact"
+   },
+   {
+    "note": "Federal: RTG/NAME/",
+    "re": "^(?:FT\\s+)?RTG\\/([A-Za-z][A-Za-z .&]+?)\\/",
+    "flags": "",
+    "take": "exact"
+   },
+   {
+    "note": "Federal: UPIOUT/ref/handle@bank/...",
+    "re": "^(?:FT\\s+)?UPI(?:OUT|IN)\\/\\d+\\/([^@\\/]+)@",
+    "flags": "i",
+    "take": "vpa"
+   },
+   {
+    "note": "UPI/NAME/BANK/...",
+    "re": "^UPI[\\/\\-]([^\\/]+)\\/",
+    "flags": "i",
+    "take": "clean"
+   },
+   {
+    "note": "Recd:IMPS/123/NAME/...",
+    "re": "IMPS[\\/\\-]\\d+[\\/\\-]([^\\/]+)\\/",
+    "flags": "i",
+    "take": "clean"
+   },
+   {
+    "note": "MB: SENT TO NAME",
+    "re": "^(?:MB|IB|NB)\\s*:\\s*(?:RECEIVED FROM|SENT TO|PAID TO|TRANSFER TO|TRANSFER FROM)\\s+(.+)$",
+    "flags": "i",
+    "take": "clean"
+   },
+   {
+    "note": "card spends PCD/ref/MERCHANT",
+    "re": "^(?:PCD|PCI|POS)[\\/\\-]\\d+[\\/\\-]([^\\/]+)(?:\\/|$)",
+    "flags": "i",
+    "take": "clean"
+   },
+   {
+    "note": "NACH-DR-NAME",
+    "re": "^NACH[-\\/](?:\\d+[-\\/])?(?:DR|CR)[-\\/]([^-\\/]+)",
+    "flags": "i",
+    "take": "clean"
+   },
+   {
+    "note": "NEFT ref NAME",
+    "re": "^(?:NEFT|RTGS|IMPS)[\\/\\- ]+(?:[A-Z0-9]*\\d[A-Z0-9]*[\\/\\- ]+)?([A-Za-z][A-Za-z .&]{2,})",
+    "flags": "i",
+    "take": "clean"
+   },
+   {
+    "note": "BY TRANSFER-NAME",
+    "re": "^(?:BY TRANSFER|TO TRANSFER|TRANSFER (?:FROM|TO))[\\/\\- :]+([A-Za-z][A-Za-z .&]{2,})",
+    "flags": "i",
+    "take": "clean"
+   }
+  ],
+  "last": [
+   {
+    "note": "SBI branch: WDL TFR ... OF Mr. NAME AT 05106",
+    "re": "\\bOF\\s+(?:(?:MR|MRS|MS|M\\/S|SHRI|SMT)\\.?\\s*)?([A-Za-z][A-Za-z .&]*?)\\s+AT\\b",
+    "flags": "i",
+    "take": "title"
+   },
+   {
+    "note": "ACH D- NAME-123",
+    "re": "^ACH\\s*(?:DR|CR|D|C)?\\b[\\s\\-]*(?:[A-Z]{4}\\d{6,}\\s+)?([^\\-\\/]+)",
+    "flags": "i",
+    "take": "title"
+   },
+   {
+    "note": "SBI debit card",
+    "re": "(?:SBIPOS|OTHPOS|OTHPG)\\s*\\d+\\s*([^\\/]+)",
+    "flags": "i",
+    "take": "title"
+   },
+   {
+    "note": "POS 512345XXXXXX1234 MERCHANT",
+    "re": "^(?:POS|ECOM)\\s+(?:\\S*\\d\\S*\\s+)+([^\\/]+)",
+    "flags": "i",
+    "take": "title"
+   },
+   {
+    "note": "card codes VPS/ref/MERCHANT",
+    "re": "^(?:VPS|IPS|PCD|PCI)\\/(?:[^\\/]*\\d[^\\/]*\\/)*([^\\/]+)",
+    "flags": "i",
+    "take": "title"
+   },
+   {
+    "note": "BIL/ONL/ref/BILLER",
+    "re": "^BIL\\/[A-Z]+\\/[^\\/]*\\/([^\\/]+)",
+    "flags": "i",
+    "take": "title"
+   },
+   {
+    "note": "NET BANKING IIN/I-Debit/MERCHANT",
+    "re": "\\bIIN\\/[^\\/]*\\/([^\\/]+)",
+    "flags": "i",
+    "take": "title"
+   },
+   {
+    "note": "INB Groww-Mutual Funds-",
+    "re": "^INB[\\s\\/]+([^\\-\\/]+)",
+    "flags": "i",
+    "take": "title"
+   },
+   {
+    "note": "BULK POSTING n n NAME",
+    "re": "^BULK POSTING\\s+\\d+\\s+\\d+\\s+(.+)$",
+    "flags": "i",
+    "take": "title"
+   },
+   {
+    "note": "SentIMPS123456789012Name/...",
+    "re": "^(?:Sent|Recd|Rcvd)\\s*:?\\s*IMPS\\s*\\/?\\d+\\/?([A-Za-z][^\\/]*)",
+    "flags": "i",
+    "take": "title"
+   },
+   {
+    "note": "FUNDS TRANSFER FROM NAME",
+    "re": "\\b(?:FUNDS? TRANSFER|TRF|TRANSFER)\\s+(?:FROM|TO|FR)\\s+([A-Za-z][A-Za-z .&]{2,})",
+    "flags": "i",
+    "take": "title"
+   },
+   {
+    "note": "RECEIVED FROM NAME",
+    "re": "\\b(?:RECEIVED FROM|SENT TO)\\s+([A-Za-z][A-Za-z .&]{2,})",
+    "flags": "i",
+    "take": "title"
+   },
+   {
+    "note": "FT-NAME",
+    "re": "^FT[\\s\\-]+([A-Za-z][A-Za-z .&]{2,})",
+    "flags": "i",
+    "take": "title"
+   },
+   {
+    "note": "CHQ PAID-NAME",
+    "re": "\\bCHQ PAID[\\s\\-]+(?!TO\\b)([A-Za-z][A-Za-z .&]{2,})",
+    "flags": "i",
+    "take": "title"
+   },
+   {
+    "note": "CLG/NAME",
+    "re": "\\bCLG\\/([^\\/]+)",
+    "flags": "i",
+    "take": "title"
+   },
+   {
+    "note": "BY CLG NAME",
+    "re": "\\bBY CLG\\s+([A-Za-z][A-Za-z .&]{2,})",
+    "flags": "i",
+    "take": "title"
+   }
+  ]
  },
  "words": {
   "opening": [

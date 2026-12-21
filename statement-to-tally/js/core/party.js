@@ -1,13 +1,14 @@
 /* Party names and special ledgers from the narration. Browser (window.STT.party) and Node (module.exports). */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./normalise.js'));
-  else (root.STT = root.STT || {}).party = factory(root.STT.normalise);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (N) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./normalise.js'), require('./data.js'));
+  else (root.STT = root.STT || {}).party = factory(root.STT.normalise, root.STT.data);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (N, DATA) {
   'use strict';
   const { norm } = N;
 
   // ---------- party name from the narration ----------
-  // extractParty(narration) → { ledger: 'Bank Charges' } for a special ledger, { party: 'Name' }, or { party: '' } (Suspense).
+  // extractParty(narration, opts) → { ledger: 'Bank Charges' } for a special ledger, { party: 'Name' }, or { party: '' } (Suspense).
+  // No bank is named in this file: layouts are data (data/shapes.json, channels.json, banks.json) or general rules.
 
   // Special ledgers, checked first and in this order (charges win over cash: "CASH DEP HOME BRN CHGS").
   // Keywords are whole tokens: the text is split on spaces and / - _ : . etc.
@@ -29,7 +30,10 @@
     return '';
   }
 
-  const BANK_CODES = new Set('SBIN HDFC ICIC UTIB KKBK CNRB PUNB BARB UBIN IBKL IDIB BKID CBIN IOBA UCBA IDFB YESB INDB FDRL AUBL PYTM AIRP IPOS YBL MAHB PSIB RATN'.split(' '));
+  const B = (DATA && DATA.banks) || {};
+  const CH = (DATA && DATA.channels) || {};
+  const SH = (DATA && DATA.shapes) || { first: [], last: [] };
+  const BANK_CODES = new Set(B.codes || []);
   const BANK_NAME = /^(state\s*ban\w*|punjab\s*na\w*|bank\s*of\s*india|bankofindia|bank\s*of\s*baroda|hdfc\s*bank|axis\s*bank|icici\s*bank|kotak(\s*mahindra)?(\s*bank)?|canara\s*bank|union\s*bank(\s*of\s*india)?|yes\s*bank|indian\s*bank|idbi\s*bank|paytm(\s*payments?\s*bank)?|airtel\s*payments?\s*bank)$/i;
   const REMARK = /^(upi|upiar|upiab|imps|neft|rtgs|mmt|ecs|inb|ach|nach|p2a|p2m|p2p|dr|cr|null|na|n\/a|nil|none|unknown|payment|payment from phone|payment from|paid|sent|received|request|check|mandateexecu|inetimps|others|transfer|salary|payment sys|inst|instrument|chq|cheque)$/i;
   const EDGE = /^(inb|upi|imps|neft|rtgs|mmt|null)$/i;      // dropped from either end of a name
@@ -51,107 +55,173 @@
   }
   const titleCase = s => (s === s.toUpperCase() ? s.toLowerCase().replace(/(^|[\s(\-.&\/])([a-z])/g, (m, a, b) => a + b.toUpperCase()) : s);
 
-  // UPI / IMPS / NEFT / RTGS / ECS: the first segment that is not a code, a number or a reference.
-  // { seg, name } where name '' means the segment is masked or not a name (Suspense).
-  const RAIL = /(?:^|[^A-Za-z])(UPIA[RB]|UPI|IMPS(?:-IN)?|NEFT(?:\s+(?:CR|DR))?|RTGS(?:\s+(?:CR|DR))?|MMT\/IMPS|ECS)\s*([\/\-*:])/i;
-  function railName(s) {
-    const m = s.match(RAIL);
-    if (!m) return null;
-    const rest = s.slice(m.index + m[0].length);
-    for (let seg of rest.split(m[2] === ':' ? /[:\/]/ : m[2])) {
-      seg = norm(seg).replace(/[\-.,]+$/, '').trim();
-      if (!seg || seg.length <= 2) continue;
-      if (/^(UPI|UPIAR|UPIAB|IMPS|NEFT|RTGS|MMT|ECS|INB|P2A|P2M|P2P|P2B)$/i.test(seg)) continue;
-      if (/^\d+$/.test(seg)) continue;
-      if (MASKED(seg)) return { seg, name: '' };
-      if (/\d/.test(seg) && /^[A-Za-z0-9]+$/.test(seg)) continue; // reference, UTR or IFSC
-      return { seg, name: cleanName(seg) };
+  // ---------- the general segment reader ----------
+  // A narration is a list of segments ("NEFT:ref/BANK/NAME", "TRFR TO:NAME", "INF/INFT/ref/remark/NAME"). Segments
+  // that are channel codes, references, IFSCs, VPAs, bank names (also cut off: "STATE BANK OF I"), dates, amounts or
+  // remark words are dropped; the party is the last remaining segment for NEFT/RTGS/INF and the first otherwise (UPI).
+  const up = s => String(s || '').toUpperCase().replace(/[^A-Z0-9&]+/g, ' ').trim();
+  const CHANNEL = new Set((CH.channels || []).map(up).filter(Boolean));
+  const REMARKS = new Set((CH.remarks || []).map(up).filter(Boolean));
+  const BANKS = [...new Set([...(B.partyStop || []), ...(B.names || []).map(n => n[1])].map(up))];
+  // Internal-transfer narrations put the remark first and the party last ("INF/INFT/ref/remark/NAME"); payment rails
+  // (UPI, NEFT, RTGS, IMPS) name the party first once banks and codes are dropped ("NEFT CR-IFSC-PAYER-PAYEE-UTR").
+  const LAST_CHANNELS = new Set(['INF', 'INFT']);
+  const IFSC = /^[A-Z]{4}0[A-Z0-9]{6}$/i;
+  // a bank name, whole or cut off at the end: "HDFC BANK LTD.", "PUNJAB NATIONAL", "Kotak Mahi"
+  function isBank(seg) {
+    const u = up(seg).replace(/\s+(?:LTD|LIMITED)$/, '');
+    if (u.length < 3) return false;
+    return BANKS.some(b => b === u || (u.length >= 8 && b.startsWith(u) && u.includes(' ') && b.split(' ')[0] === u.split(' ')[0]));
+  }
+  // What a segment is: 'C' channel words only, 'R' reference / number / date / amount, 'I' IFSC, 'V' VPA, 'B' bank,
+  // 'M' masked, 'K' remark words only, 'T' text (a candidate name), '' nothing.
+  function kindOf(seg) {
+    const t = norm(seg).replace(/[\-.,]+$/, '').trim();
+    if (!t || t.replace(/[^A-Za-z0-9]/g, '').length <= 2) return '';
+    if (/@/.test(t)) return 'V';
+    if (IFSC.test(t)) return 'I';
+    if (MASKED(t)) return 'M';
+    if (/^[\d\s,.\-]+$/.test(t) || (/\d/.test(t) && /^[A-Za-z0-9]+$/.test(t))) return 'R';
+    const words = up(t).split(' ').filter(Boolean);
+    if (words.every(w => CHANNEL.has(w))) return 'C';
+    if (isBank(t)) return 'B';
+    if (words.every(w => REMARKS.has(w) || CHANNEL.has(w))) return 'K';
+    return 'T';
+  }
+  // Leading channel words come off a segment: "TRFR FROM TULIKA" → "TULIKA".
+  function stripLead(seg) {
+    let w = norm(seg).split(' ');
+    while (w.length > 1 && CHANNEL.has(up(w[0]))) w.shift();
+    return w.join(' ');
+  }
+  // Split into segments: always on / : |, and also on '-' or '*' when the narration uses it after its first words.
+  function segmentsOf(narr) {
+    const s = norm(narr);
+    const m = s.match(/^[A-Za-z ]+?([\/:\-*|])/);
+    const re = m && m[1] === '-' ? /[\/:|]|-+/ : m && m[1] === '*' ? /[\/:|*]/ : /[\/:|]/;
+    return s.split(re).map(x => stripLead(x).replace(/[\-.,]+$/, '').trim());
+  }
+  // The leading channel ('NEFT', 'UPI', 'TRFR', …): the first channel word of the first segments.
+  function channelOf(segs) {
+    for (const seg of segs.slice(0, 3)) {
+      const w = up(seg).split(' ')[0];
+      if (CHANNEL.has(w)) { if (LAST_CHANNELS.has(w) || /^(UPI|NEFT|RTGS|IMPS)$/.test(w)) return w; continue; }
+      if (w) return '';
     }
-    return { seg: '', name: '' };
+    return '';
+  }
+  // A narration's shape: the kinds of its segments, with channel words as they are ("TRFR TO/T"). Learned shapes are
+  // keyed by it.
+  function shapeOf(narr) {
+    const raw = norm(narr).split(/[\/:|]/);
+    const segs = segmentsOf(narr);
+    return segs.map((seg, i) => { const k = kindOf(seg); return k === 'C' || (k === '' && raw[i] && /^[A-Za-z ]+$/.test(raw[i].trim())) ? up(raw[i] || seg) : k; }).join('/');
+  }
+  // { seg, name, alone } from the general reader, or null when the narration has no usable segments. alone: the
+  // party is the only text segment. For UPI a VPA before any name means the payee has no name (Suspense).
+  function segmentParty(narr) {
+    const segs = segmentsOf(narr);
+    const kinds = segs.map(kindOf);
+    const all = segs.map((seg, i) => ({ seg, k: kinds[i] }));
+    const cands = all.filter(x => x.k === 'T' || x.k === 'M');
+    if (!cands.length) return segs.length > 1 && kinds.some(k => k === 'R' || k === 'V') ? { seg: '', name: '' } : null;
+    const ch = channelOf(segs);
+    if (ch === 'UPI') { const v = all.find(x => x.k === 'T' || x.k === 'M' || x.k === 'V'); if (v.k === 'V') return { seg: '', name: '' }; }
+    const pick = LAST_CHANNELS.has(ch) ? cands[cands.length - 1] : cands[0];
+    return { seg: pick.seg, name: pick.k === 'M' ? '' : cleanName(pick.seg), alone: cands.length === 1 || !!ch };
   }
 
-  // The patterns this app used before (Kotak and others); tried first and kept as they were, apart from cleaning.
-  const OLD_PATTERNS = [
-    /^UPI[\/\-]([^\/]+)\//i,                                   // UPI/NAME/BANK/...
-    /IMPS[\/\-]\d+[\/\-]([^\/]+)\//i,                         // Recd:IMPS/123/NAME/...
-    /^(?:MB|IB|NB)\s*:\s*(?:RECEIVED FROM|SENT TO|PAID TO|TRANSFER TO|TRANSFER FROM)\s+(.+)$/i,
-    /^(?:PCD|PCI|POS)[\/\-]\d+[\/\-]([^\/]+)(?:\/|$)/i,         // card spends (Federal "POS/ref/MERCHANT" has no trailing slash)
-    /^NACH[-\/](?:\d+[-\/])?(?:DR|CR)[-\/]([^-\/]+)/i,
-    /^(?:NEFT|RTGS|IMPS)[\/\- ]+(?:[A-Z0-9]*\d[A-Z0-9]*[\/\- ]+)?([A-Za-z][A-Za-z .&]{2,})/i,
-    /^(?:BY TRANSFER|TO TRANSFER|TRANSFER (?:FROM|TO))[\/\- :]+([A-Za-z][A-Za-z .&]{2,})/i
-  ];
-  // Bank-specific layouts that are not UPI/IMPS/NEFT/RTGS. Each captures the name.
-  const NAME_PATTERNS = [
-    /\bOF\s+(?:(?:MR|MRS|MS|M\/S|SHRI|SMT)\.?\s*)?([A-Za-z][A-Za-z .&]*?)\s+AT\b/i,                    // SBI branch: WDL TFR ... OF Mr. NAME AT 05106
-    /^ACH\s*(?:DR|CR|D|C)?\b[\s\-]*(?:[A-Z]{4}\d{6,}\s+)?([^\-\/]+)/i,                                   // ACH D- NAME-123 ; ACHDr HDFC000170 NAME-
-    /(?:SBIPOS|OTHPOS|OTHPG)\s*\d+\s*([^\/]+)/i,                                                         // SBI debit card
-    /^(?:POS|ECOM)\s+(?:\S*\d\S*\s+)+([^\/]+)/i,                                                         // POS 512345XXXXXX1234 MERCHANT
-    /^(?:VPS|IPS|PCD|PCI)\/(?:[^\/]*\d[^\/]*\/)*([^\/]+)/i,                                              // ICICI card codes
-    /^BIL\/[A-Z]+\/[^\/]*\/([^\/]+)/i,                                                                   // BIL/ONL/ref/BILLER
-    /\bIIN\/[^\/]*\/([^\/]+)/i,                                                                          // NET BANKING IIN/I-Debit/MERCHANT
-    /^INB[\s\/]+([^\-\/]+)/i,                                                                            // INB Groww-Mutual Funds-
-    /^BULK POSTING\s+\d+\s+\d+\s+(.+)$/i,
-    /^(?:Sent|Recd|Rcvd)\s*:?\s*IMPS\s*\/?\d+\/?([A-Za-z][^\/]*)/i,                                     // SentIMPS123456789012Name/...
-    /\b(?:FUNDS? TRANSFER|TRF|TRANSFER)\s+(?:FROM|TO|FR)\s+([A-Za-z][A-Za-z .&]{2,})/i,
-    /\b(?:RECEIVED FROM|SENT TO)\s+([A-Za-z][A-Za-z .&]{2,})/i,
-    /^FT[\s\-]+([A-Za-z][A-Za-z .&]{2,})/i,
-    /\bCHQ PAID[\s\-]+(?!TO\b)([A-Za-z][A-Za-z .&]{2,})/i,
-    /\bCLG\/([^\/]+)/i,
-    /\bBY CLG\s+([A-Za-z][A-Za-z .&]{2,})/i
-  ];
+  // Learned shapes: { [shape]: segment index }. learn() records which segment held the party the user chose.
+  function learn(store, narr, party) {
+    const k = String(party || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (!store || !k) return false;
+    const segs = segmentsOf(narr);
+    const i = segs.findIndex(seg => cleanName(seg).toLowerCase().replace(/[^a-z0-9]/g, '') === k);
+    if (i < 0) return false;
+    store[shapeOf(narr)] = i;
+    return true;
+  }
+  // The learned shapes kept in a Storage (localStorage in the page), exported and imported as JSON.
+  const SHAPES_KEY = 'stt.shapes.v1', SHAPES_FORMAT = 'stt-shapes';
+  function loadShapes(storage) { try { const o = JSON.parse(storage.getItem(SHAPES_KEY) || '{}'); return o && typeof o === 'object' ? o : {}; } catch (e) { return {}; } }
+  function saveShapes(storage, store) { storage.setItem(SHAPES_KEY, JSON.stringify(store || {})); }
+  function exportShapes(storage) { return JSON.stringify({ format: SHAPES_FORMAT, version: 1, shapes: loadShapes(storage) }, null, 1); }
+  function importShapes(storage, text) {
+    let j; try { j = JSON.parse(text); } catch (e) { j = null; }
+    if (!j || j.format !== SHAPES_FORMAT || !j.shapes || typeof j.shapes !== 'object') throw new Error('This is not a file of learned name shapes.');
+    const store = loadShapes(storage); let n = 0;
+    for (const [k, v] of Object.entries(j.shapes)) if (typeof k === 'string' && Number.isInteger(v) && v >= 0 && v < 40) { if (store[k] !== v) n++; store[k] = v; }
+    saveShapes(storage, store);
+    return n;
+  }
+  function learnedParty(store, narr) {
+    if (!store) return null;
+    const i = store[shapeOf(narr)];
+    if (i == null) return null;
+    const seg = segmentsOf(narr)[i];
+    const name = seg ? cleanName(seg) : '';
+    return name ? { seg, name } : null;
+  }
+
+  // ---------- party-name shapes from data/shapes.json ----------
+  const compile = list => (list || []).map(x => Object.assign({}, x, { rx: new RegExp(x.re, x.flags || '') }));
+  const FIRST = compile(SH.first), LAST = compile(SH.last);
+  const OLD = FIRST.filter(x => x.take === 'clean');
   // A card merchant ends at the first long number: "AMAZONIN 9999999999 NPA" → "AMAZONIN".
   const cutAtNumber = s => s.split(/\s+\d{5,}\b/)[0];
+  const vpaName = x => { const id = x.replace(/([-.])\s+/g, '$1').replace(/\s+/g, ''); return /^\d{10}$/.test(id) ? 'UPI ' + id : id; };
 
-  // Federal Bank: "FT IMPS/IFI/ref/NAME/remark", "IFN/ref NAME acct", "NFT/ref NAME IFSC", "UPIOUT/ref/vpa@bank/...".
-  // Returns null when the narration is not one of these, '' when it is but carries no name (IMPS/IFO → Suspense).
-  function federalParty(raw) {
-    const s = raw.replace(/^FT\s+/i, '');
-    let m;
-    if (/^IMPS\/IFO\//i.test(s)) return '';
-    if ((m = s.match(/^IMPS\/IFI\/\d+\/([^\/]+)/i))) return norm(m[1]);
-    if ((m = s.match(/^IFN\/\S+\s+([A-Za-z][A-Za-z .&]+?)(?=\s*\d|$)/))) return norm(m[1]);
-    if ((m = s.match(/^NFT\/\S+\s+([A-Za-z][A-Za-z .&]+?)(?=\s*[A-Z]{4}0[A-Z0-9]{2,}|\s*\d|$)/))) return norm(m[1]);
-    if ((m = s.match(/^RTG\/[A-Za-z0-9]*\d[A-Za-z0-9]*\s+([A-Za-z][A-Za-z .&]+?)(?=\s*\d|$)/))) return norm(m[1]);
-    if ((m = s.match(/^RTG\/([A-Za-z][A-Za-z .&]+?)\//))) return norm(m[1]);
-    if ((m = s.match(/^UPI(?:OUT|IN)\/\d+\/([^@\/]+)@/i))) {
-      const id = m[1].replace(/([-.])\s+/g, '$1').replace(/\s+/g, '');
-      return /^\d{10}$/.test(id) ? 'UPI ' + id : id;
-    }
-    return null;
-  }
+  // UPI / IMPS / NEFT / RTGS / ECS mark a payment narration; the general reader then names the party.
+  const RAIL = /(?:^|[^A-Za-z])(UPIA[RB]|UPI|IMPS(?:-IN)?|NEFT(?:\s+(?:CR|DR))?|RTGS(?:\s+(?:CR|DR))?|MMT\/IMPS|ECS)\s*([\/\-*:])/i;
 
-  function extractParty(narr) {
+  // extractParty(narration, { learned, titleCase }) → { ledger } | { party } ({ party: '' } is Suspense).
+  // titleCase (default on) writes ALL-CAPS names found by the general reader as "Name Name", as before.
+  function extractParty(narr, opts) {
+    const o = opts || {};
+    const tc = o.titleCase === false ? (x => x) : titleCase;
     const raw = norm(narr);
     if (!raw) return { party: '' };
     // SBI wrappers around the real narration.
     const s = raw.replace(/^(?:(?:TO|BY)\s+TRANSFER|DEP\s+TFR|WDL\s+TFR)[\s\-]+/i, '').replace(/^(?:DEBIT|CREDIT)-/i, '').replace(/[\s\-]+$/, '');
-    const rail = railName(s);
-    // A: special ledgers. For UPI/IMPS/NEFT the name segment is left out, so "SELF HELP GROUP" stays a party.
+    // the general reader starts at the payment channel: "CHRG/IMPS/ref/date" is a charge, "REV-UPI/NAME" names NAME
+    const rm = s.match(RAIL);
+    const rail = rm ? segmentParty(s.slice(rm.index + (rm[0].length - rm[0].replace(/^[^A-Za-z]/, '').length))) : null;
+    const taught = learnedParty(o.learned, raw);
+    // A: special ledgers. The name segment is left out, so "SELF HELP GROUP" stays a party.
     const old = raw.replace(/([A-Za-z])([A-Z]{4}0[A-Z0-9]{6})$/, '$1'); // a trailing IFSC glued onto the name
-    let sp = specialLedger(rail && rail.seg ? raw.replace(rail.seg, ' ') : raw);
+    const nameSeg = (taught && taught.seg) || (rail && rail.seg);
+    let sp = specialLedger(nameSeg ? raw.replace(nameSeg, ' ') : raw);
     // Cash / SELF count only outside the name: "NEFT N0982... ABCD WXYZ0001000" is a transfer, not cash.
     if (sp === 'Cash' && /^(UPI|IMPS|NEFT|RTGS)\b/i.test(s)) {
-      const m = OLD_PATTERNS.map(re => old.match(re)).find(Boolean);
+      const m = OLD.map(x => old.match(x.rx)).find(Boolean);
       if (m && specialLedger(raw.replace(m[1], ' ')) !== 'Cash') sp = '';
     }
     if (sp) return { ledger: sp };
-    const fed = federalParty(raw);
-    if (fed !== null) return { party: fed };
-    // B: the patterns used before, then UPI/IMPS/NEFT/RTGS, then the bank-specific layouts.
-    for (const re of OLD_PATTERNS) {
-      const m = old.match(re);
-      if (m) { const x = cleanName(m[1]); if (x) return { party: x }; }
-    }
-    if (rail) return { party: rail.name ? titleCase(rail.name) : '' };
-    for (const re of NAME_PATTERNS) {
-      const m = s.match(re);
+    // B: a shape the user taught, then the known shapes, the general reader, the later shapes, the general reader again.
+    if (taught) return { party: tc(taught.name) };
+    for (const x of FIRST) {
+      const m = (x.take === 'clean' ? old : raw).match(x.rx);
       if (!m) continue;
-      const x = cleanName(cutAtNumber(m[1]));
-      if (x) return { party: titleCase(x) };
+      if (x.take === 'none') return { party: '' };
+      if (x.take === 'exact') return { party: norm(m[1]) };
+      if (x.take === 'vpa') return { party: vpaName(m[1]) };
+      const c = cleanName(m[1]);
+      if (c) return { party: c };
     }
+    if (rail) return { party: rail.name ? tc(rail.name) : '' };
+    for (const x of LAST) {
+      const m = s.match(x.rx);
+      if (!m) continue;
+      const c = cleanName(cutAtNumber(m[1]));
+      if (c) return { party: tc(c) };
+    }
+    // Last: a narration of codes and references around one text segment ("TRFR TO:NAME", "GIB/ref/EPFO /ref"), or
+    // one led by a known payment channel ("INF/INFT/ref/remark/NAME").
+    const gen = segmentParty(s);
+    if (gen && gen.name && gen.alone && segmentsOf(s).length > 1 && !/[A-Za-z]\d|\d[A-Za-z]/.test(gen.name) && (gen.name.match(/[A-Za-z]/g) || []).length >= 4) return { party: tc(gen.name) };
     return { party: '' };
   }
   // The party name only ('' for special ledgers and Suspense).
-  function partyFrom(narr) { return extractParty(narr).party || ''; }
-  return { SPECIAL, specialLedger, cleanName, titleCase, railName, federalParty, extractParty, partyFrom };
+  function partyFrom(narr, opts) { return extractParty(narr, opts).party || ''; }
+  return { SPECIAL, specialLedger, cleanName, titleCase, isBank, kindOf, segmentsOf, shapeOf, segmentParty, learn, loadShapes, saveShapes, exportShapes, importShapes, extractParty, partyFrom };
 });

@@ -60,8 +60,8 @@ module.exports = async function run(report = []) {
     if (e.crTotal != null) t.ok('credit total', near(rows.reduce((s, r) => s + r.credit, 0), e.crTotal), String(rows.reduce((s, r) => s + r.credit, 0)));
     for (const c of e.rowChecks || []) {
       const r = rows[c.i - 1] || {};
-      // (party checks arrive with Stage J, step 6)
       for (const f of Object.keys(c).filter(f => f !== 'i' && f !== 'party')) t.eq(`row ${c.i}: ${f}`, r[f], c[f]);
+      if (c.party != null) t.eq(`row ${c.i}: party`, key(P.partyFrom(r.narration || '')), key(c.party));
     }
     if (e.accountEnds) t.ok('account number ends ' + e.accountEnds, String(res.meta.account || '').endsWith(e.accountEnds), String(res.meta.account || '').slice(-4));
     if (e.holderNot) t.ok('holder is not the cut-off label', !!res.meta.holder && res.meta.holder !== e.holderNot);
