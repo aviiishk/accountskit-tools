@@ -1,5 +1,5 @@
 {
-  "_readme": "Payment channel codes that are never a party name, and remark words that never make a party on their own (Stage J).",
+  "_readme": "Payment channel codes that are never a party name, and remark words that never make a party on their own, and wrapper prefixes some banks put before the real narration (regular expressions, applied in order) (Stage J).",
   "channels": [
     "UPI",
     "UPIAR",
@@ -75,6 +75,10 @@
     "TXN",
     "ATL",
     "ATW"
+  ],
+  "wrappers": [
+    "^(?:(?:TO|BY)\\s+TRANSFER|DEP\\s+TFR|WDL\\s+TFR)[\\s\\-]+",
+    "^(?:DEBIT|CREDIT)-"
   ],
   "remarks": [
     "SERVICE",

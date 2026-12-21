@@ -1,5 +1,5 @@
 {
- "_readme": "Bank facts as data (Stage H, J): IFSC prefix -> bank, bank-name patterns (longest first), footer texts that name the bank, and short/truncated bank names that are never a party.",
+ "_readme": "Bank facts as data (Stage H, J): IFSC prefix -> bank, bank-name patterns (longest first), footer texts that name the bank, short/truncated bank names that are never a party, and nameShapes: whole-name patterns (regular expressions, case ignored) of a bank name that is never a party.",
  "ifsc": {
   "IBKL": "IDBI Bank",
   "KKBK": "Kotak Mahindra Bank",
@@ -158,6 +158,24 @@
    "Statement of Axis Account No",
    "Axis Bank"
   ]
+ ],
+ "nameShapes": [
+  "state\\s*ban\\w*",
+  "punjab\\s*na\\w*",
+  "bank\\s*of\\s*india",
+  "bankofindia",
+  "bank\\s*of\\s*baroda",
+  "hdfc\\s*bank",
+  "axis\\s*bank",
+  "icici\\s*bank",
+  "kotak(\\s*mahindra)?(\\s*bank)?",
+  "canara\\s*bank",
+  "union\\s*bank(\\s*of\\s*india)?",
+  "yes\\s*bank",
+  "indian\\s*bank",
+  "idbi\\s*bank",
+  "paytm(\\s*payments?\\s*bank)?",
+  "airtel\\s*payments?\\s*bank"
  ],
  "partyStop": [
   "STATE BANK OF I",

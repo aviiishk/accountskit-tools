@@ -90,6 +90,22 @@ def narration(style, rng, credit):
         return 'UPI-%s-%s@OKSBI-SBIN000%s-%s-UPI' % (name, name.split()[0].lower(), digits(rng, 4), digits(rng, 12)), name
     if style == 'icici':
         return 'UPI/%s/%s@okhdfcbank/Payment/HDFC BANK/%s/ICI%s' % (name, name.split()[0].lower(), digits(rng, 12), hexs(rng, 8).lower()), name
+    if style == 'icicimix':  # the shapes of a detailed ICICI statement (tests/narration-fixtures.json), made-up names
+        k = rng.randrange(7)
+        if k == 0:
+            return 'UPI/%s/%s@okicici/Payment/HDFC BANK/%s/ICI%s' % (name, name.split()[0].lower(), digits(rng, 12), hexs(rng, 8).lower()), name
+        if k == 1:
+            bank = rng.choice(['STATE BANK OF I', 'HDFC BANK LTD.', 'PUNJAB NATIONAL', 'Kotak Mahi'])
+            return 'NEFT:IN%s/%s/%s' % (digits(rng, 14), bank, name), name
+        if k == 2:
+            return 'RTGS:ICICR%s/UCO BANK/%s' % (digits(rng, 18), name), name
+        if k == 3:
+            return 'INF/INFT/%s/%s /%s /SERVICE REMUNERATION' % (digits(rng, 12), digits(rng, 8), name.replace(' ', '')), name.replace(' ', '')
+        if k == 4:
+            return 'MMT/IMPS/%s/%s/HDFC0001234' % (digits(rng, 12), name), name
+        if k == 5:
+            return ('TRFR FROM:%s' if credit else 'TRFR TO:%s') % name, name
+        return 'CLG/%s/KMB' % name, name
     if style == 'axis':
         return 'UPI/%s/%s/%s/State Ban/UPI' % ('P2A' if credit else 'P2M', digits(rng, 12), name), name
     if style == 'union':
@@ -453,6 +469,27 @@ def make_icici_new(seed=15):
                 header_every_page=False)
     mode = render(spec, rows, os.path.join(OUT, 'icici-new.pdf'))
     statement('icici-new', rows, opening, mode)
+
+
+def make_icici_like(seed=28):
+    """A detailed ICICI-style statement with its mix of NEFT/RTGS/INFT/IMPS/UPI/TRFR/CLG narrations: the input of the
+    committed synthetic golden (tests/golden-synthetic/icici-like.*)."""
+    rng = random.Random(seed)
+    opening = 295615.36
+    rows = transactions(40, rng, 'icicimix', start=date(2026, 6, 1), opening=opening, big=True)
+    spec = dict(size=landscape(A4),
+                cols=[('sno', 40, 'left'), ('vdate', 75, 'left'), ('date', 135, 'left'), ('ref', 200, 'left'), ('narration', 270, 'left'),
+                      ('debit', 640, 'right'), ('credit', 715, 'right'), ('balance', 790, 'right')],
+                header=[[('S No.', 40, 'left'), ('Value Date', 75, 'left'), ('Transaction Date', 135, 'left'), ('Cheque Number', 200, 'left'),
+                         ('Transaction Remarks', 270, 'left'), ('Withdrawal Amount', 640, 'right'), ('Deposit Amount', 715, 'right'), ('Balance', 790, 'right')],
+                        [('(INR )', 640, 'right'), ('(INR )', 715, 'right'), ('(INR )', 790, 'right')]],
+                header_gap=9,
+                wrap=(46, 'words'), date=lambda iso: [dmy(iso, '/')], amount=indian, balance=indian,
+                extra=lambda r, i: {'sno': str(i + 1), 'vdate': dmy(r['date'], '/')},
+                top_block=top_block('ICICI Bank', 'ICIC0004321'), footer=page_footer, rows_per_page=14,
+                header_every_page=False)
+    mode = render(spec, rows, os.path.join(OUT, 'icici-like.pdf'))
+    statement('icici-like', rows, opening, mode)
 
 
 def make_axis(seed=16):
@@ -848,6 +885,7 @@ if __name__ == '__main__':
     make_hdfc()
     make_icici_old()
     make_icici_new()
+    make_icici_like()
     make_axis()
     make_union()
     make_pnb()

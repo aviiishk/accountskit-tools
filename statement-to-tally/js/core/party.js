@@ -34,7 +34,10 @@
   const CH = (DATA && DATA.channels) || {};
   const SH = (DATA && DATA.shapes) || { first: [], last: [] };
   const BANK_CODES = new Set(B.codes || []);
-  const BANK_NAME = /^(state\s*ban\w*|punjab\s*na\w*|bank\s*of\s*india|bankofindia|bank\s*of\s*baroda|hdfc\s*bank|axis\s*bank|icici\s*bank|kotak(\s*mahindra)?(\s*bank)?|canara\s*bank|union\s*bank(\s*of\s*india)?|yes\s*bank|indian\s*bank|idbi\s*bank|paytm(\s*payments?\s*bank)?|airtel\s*payments?\s*bank)$/i;
+  // a whole candidate that is a bank's name (data/banks.json nameShapes)
+  const BANK_NAME = (B.nameShapes || []).length ? new RegExp('^(?:' + B.nameShapes.join('|') + ')$', 'i') : /(?!)/;
+  // wrappers some statements put around the real narration (data/channels.json wrappers)
+  const WRAPPERS = (CH.wrappers || []).map(x => new RegExp(x, 'i'));
   const REMARK = /^(upi|upiar|upiab|imps|neft|rtgs|mmt|ecs|inb|ach|nach|p2a|p2m|p2p|dr|cr|null|na|n\/a|nil|none|unknown|payment|payment from phone|payment from|paid|sent|received|request|check|mandateexecu|inetimps|others|transfer|salary|payment sys|inst|instrument|chq|cheque)$/i;
   const EDGE = /^(inb|upi|imps|neft|rtgs|mmt|null)$/i;      // dropped from either end of a name
   const MASKED = s => /^[X*]{2,}/i.test(s) || /X{4,}\d/i.test(s);
@@ -181,8 +184,8 @@
     const tc = o.titleCase === false ? (x => x) : titleCase;
     const raw = norm(narr);
     if (!raw) return { party: '' };
-    // SBI wrappers around the real narration.
-    const s = raw.replace(/^(?:(?:TO|BY)\s+TRANSFER|DEP\s+TFR|WDL\s+TFR)[\s\-]+/i, '').replace(/^(?:DEBIT|CREDIT)-/i, '').replace(/[\s\-]+$/, '');
+    // wrappers around the real narration (data), then trailing dashes
+    const s = WRAPPERS.reduce((x, rx) => x.replace(rx, ''), raw).replace(/[\s\-]+$/, '');
     // the general reader starts at the payment channel: "CHRG/IMPS/ref/date" is a charge, "REV-UPI/NAME" names NAME
     const rm = s.match(RAIL);
     const rail = rm ? segmentParty(s.slice(rm.index + (rm[0].length - rm[0].replace(/^[^A-Za-z]/, '').length))) : null;

@@ -1,9 +1,10 @@
 // node tests/run-party-tests.js
-// Tests party extraction, header detection, dates and amounts with the core modules in js/core.
+// Tests party extraction, header detection, dates, amounts and small tables with the universal reader in js/core.
 const fs = require('fs');
 const path = require('path');
 const core = f => require(path.join(__dirname, '..', 'js', 'core', f));
-const C = Object.assign({}, core('normalise.js'), core('reader.js'), core('table-reader.js'), core('party.js'));
+const C = Object.assign({}, core('normalise.js'), core('sheets.js'), core('party.js'));
+const R = core('solve.js');
 
 let failed = 0;
 const line = (...cols) => console.log(cols.join(' | '));
@@ -60,30 +61,65 @@ const EXPECT = {
   'IDBI': { date: 'Txn Date', narration: 'Description', amount: 'Amount (INR)', drcr: 'CR/DR', balance: 'Balance (INR)' },
   'Value Date only': { date: 'Value Date', narration: 'Narration', debit: 'Debit', credit: 'Credit', balance: 'Balance' }
 };
-// Lay the header out as PDF text items and read it with headerFromLines, the function the PDF reader uses.
+// Lay each header out as PDF text items over four made-up rows and read it with the universal reader
+// (stages C–F): the column each role lands in must be the one under the expected label.
+const money = v => C.money(v);
+function filler(label, i) {
+  if (/^(s\.? ?no\.?|srl)$/i.test(label)) return String(i + 1);
+  if (/value/i.test(label)) return `${13 + i}/04/2026`;
+  if (/chq|cheque|ref|instrument|transaction id/i.test(label)) return '00012' + i;
+  if (/^ccy$/i.test(label)) return 'INR';
+  if (/init/i.test(label)) return '12' + i;
+  return '';
+}
+function layoutRead(heads, roles) {
+  const X = []; let x = 20;
+  for (const h of heads) { X.push(x); x += Math.max(h.length * 5, h === roles.narration ? 120 : 60) + 30; }
+  const items = [];
+  const put = (k, y, s) => { if (s !== '') items.push({ x0: X[k], x1: X[k] + String(s).length * 4.2, y, h: 8, str: String(s) }); };
+  heads.forEach((h, k) => put(k, 700, h));
+  const col = r => heads.indexOf(roles[r]);
+  let bal = 1000;
+  for (let i = 0; i < 4; i++) {
+    const dr = i % 2 ? 100 + i : 0, cr = i % 2 ? 0 : 250 + i, y = 688 - i * 12;
+    bal = Math.round((bal - dr + cr) * 100) / 100;
+    heads.forEach((h, k) => put(k, y, filler(h, i)));
+    put(col('date'), y, `${13 + i}/04/2026`);
+    put(col('narration'), y, `UPI/PARTY ${i}/SBIN/12345678${i}`);
+    if (roles.amount) {
+      if (roles.drcr) { put(col('amount'), y, money(dr || cr)); put(col('drcr'), y, dr ? 'DR' : 'CR'); }
+      else put(col('amount'), y, money(dr || cr) + (dr ? ' (Dr)' : ' (Cr)'));
+    } else { if (dr) put(col('debit'), y, money(dr)); if (cr) put(col('credit'), y, money(cr)); }
+    put(col('balance'), y, money(bal));
+  }
+  return R.readStatement([items], null);
+}
 for (const [bank, heads] of Object.entries(HEADERS)) {
-  const items = []; let x = 20;
-  for (const h of heads) { const w = h.length * 5; items.push({ x0: x, x1: x + w, y: 700, h: 8, str: h }); x += w + 30; }
-  const hdr = C.headerFromLines([{ y: 700, h: 8, items }], 0);
+  const want = EXPECT[bank];
+  const res = layoutRead(heads, want);
   const found = {};
-  if (hdr) for (const c of hdr.cols) if (c.type !== 'other' && !(c.type in found)) found[c.type] = c.str;
-  const bad = Object.entries(EXPECT[bank]).filter(([t, h]) => found[t] !== h).map(([t, h]) => `${t}: want "${h}", got "${found[t] || ''}"`);
-  // The same row as a spreadsheet header.
-  let table = true;
-  try { C.parseTable([heads, heads.map(() => '')]); } catch (e) { table = false; }
-  const ok = !!hdr && !bad.length && table;
+  for (const c of res.model ? res.model.cols : []) { const role = res.roles[c.id]; if (role && !(role in found)) found[role] = c.label; }
+  const bad = Object.entries(want).filter(([t, h]) => found[t] !== h).map(([t, h]) => `${t}: want "${h}", got "${found[t] || ''}"`);
+  const full = res.rows.length === 4 && res.score.ok === 4;
+  // The same row as a spreadsheet header: the reader finds it there too.
+  const sheet = C.readSheets([{ name: 'S', grid: [heads, heads.map((h, k) => k === heads.indexOf(want.date) ? '13/04/2026' : '')], merges: [] }], null);
+  const table = !!(sheet.model && sheet.model.header);
+  const ok = !bad.length && full && table;
   if (!ok) failed++;
-  line(bank.padEnd(16), ok ? 'PASS' : 'FAIL', hdr ? Object.entries(found).map(([t, h]) => `${t}=${h}`).join(', ') : 'no header found', bad.join('; '), table ? '' : 'parseTable did not find the header');
+  line(bank.padEnd(16), ok ? 'PASS' : 'FAIL', Object.entries(found).map(([t, h]) => `${t}=${h}`).join(', '), bad.join('; '), full ? '' : `read ${res.score.ok}/${res.rows.length}`, table ? '' : 'the sheet reader did not find the header');
 }
 // A header split over two lines ("Withdrawal" / "Amt.").
 {
   const l1 = [['Date', 20], ['Narration', 90], ['Withdrawal', 300], ['Deposit', 380], ['Closing', 460]].map(([s, x]) => ({ x0: x, x1: x + s.length * 5, y: 700, h: 8, str: s }));
   const l2 = [['Amt.', 305], ['Amt.', 385], ['Balance', 460]].map(([s, x]) => ({ x0: x, x1: x + s.length * 5, y: 691, h: 8, str: s }));
-  const hdr = C.headerFromLines([{ y: 700, h: 8, items: l1 }, { y: 691, h: 8, items: l2 }], 0);
-  const t = hdr ? hdr.cols.map(c => c.type) : [];
-  const ok = !!hdr && ['date', 'narration', 'debit', 'credit', 'balance'].every(x => t.includes(x));
+  const rows = [['13/04/2026', 'UPI/ASHA RAO', '100.00', '', '900.00'], ['14/04/2026', 'NEFT/MEERA NAIK', '', '50.00', '950.00'], ['15/04/2026', 'IMPS/RAVI DAS', '25.00', '', '925.00']]
+    .flatMap((r, i) => r.map((s, k) => s && { x0: [20, 90, 305, 385, 460][k], x1: [20, 90, 305, 385, 460][k] + s.length * 4.2, y: 679 - i * 12, h: 8, str: s }).filter(Boolean));
+  const res = R.readStatement([[...l1, ...l2, ...rows]], null);
+  const h = res.model && res.model.header;
+  const labels = res.model ? res.model.cols.map(c => `${res.roles[c.id]}=${c.label}`) : [];
+  const ok = !!h && h.lines.length === 2 && labels.join(', ') === 'date=Date, narration=Narration, debit=Withdrawal Amt., credit=Deposit Amt., balance=Closing Balance';
   if (!ok) failed++;
-  line('Two-line header'.padEnd(16), ok ? 'PASS' : 'FAIL', hdr ? hdr.cols.map(c => `${c.type}=${c.str}`).join(', ') : 'no header found');
+  line('Two-line header'.padEnd(16), ok ? 'PASS' : 'FAIL', labels.join(', ') || 'no header found');
 }
 
 // ---------- 3. dates ----------
@@ -117,7 +153,7 @@ section('Table: Union-style, newest first');
     ['3', '01/04/2026', 'S3', 'ATM CASH 42121 Balrampur', '500.00 (Dr)', '500.00 (Cr)'],
     ['', '', '', 'Closing Balance 900.00 Cr', '', '']
   ];
-  const r = C.parseTable(grid);
+  const r = C.readSheets([{ name: 'S', grid, merges: [] }], null);
   const ok = r.rows.length === 3 && r.rows[0].date === '2026-04-01' && r.rows.every(x => x.ok) && r.opening === 1000 && r.closing === 900 && r.rows[2].debit === 100;
   if (!ok) failed++;
   line('rows ' + r.rows.length, 'opening ' + r.opening, 'closing ' + r.closing, 'all ok ' + r.rows.every(x => x.ok), ok ? 'PASS' : 'FAIL');
@@ -133,7 +169,7 @@ section('Table: ICICI-style (Deposits before Withdrawals, B/F and Total rows, **
     ['03-04-2026', '', 'NEFT-SBIN123456789012-MR RAMESH GARG-/ATTN//INB', '300.00', '', '1,100.00'],
     ['', '', 'Total:', '300.00', '200.00', '']
   ];
-  const r = C.parseTable(grid);
+  const r = C.readSheets([{ name: 'S', grid, merges: [] }], null);
   const ok = r.rows.length === 2 && r.opening === 1000 && r.rows.every(x => x.ok) && r.rows[0].debit === 200 && r.rows[1].credit === 300 && /continued text$/.test(r.rows[0].narration);
   if (!ok) failed++;
   line('rows ' + r.rows.length, 'opening ' + r.opening, 'narration: ' + r.rows[0].narration, ok ? 'PASS' : 'FAIL');

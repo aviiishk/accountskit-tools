@@ -165,6 +165,24 @@
     "Axis Bank"
    ]
   ],
+  "nameShapes": [
+   "state\\s*ban\\w*",
+   "punjab\\s*na\\w*",
+   "bank\\s*of\\s*india",
+   "bankofindia",
+   "bank\\s*of\\s*baroda",
+   "hdfc\\s*bank",
+   "axis\\s*bank",
+   "icici\\s*bank",
+   "kotak(\\s*mahindra)?(\\s*bank)?",
+   "canara\\s*bank",
+   "union\\s*bank(\\s*of\\s*india)?",
+   "yes\\s*bank",
+   "indian\\s*bank",
+   "idbi\\s*bank",
+   "paytm(\\s*payments?\\s*bank)?",
+   "airtel\\s*payments?\\s*bank"
+  ],
   "partyStop": [
    "STATE BANK OF I",
    "STATE BANK OF INDIA",
@@ -308,6 +326,10 @@
    "TXN",
    "ATL",
    "ATW"
+  ],
+  "wrappers": [
+   "^(?:(?:TO|BY)\\s+TRANSFER|DEP\\s+TFR|WDL\\s+TFR)[\\s\\-]+",
+   "^(?:DEBIT|CREDIT)-"
   ],
   "remarks": [
    "SERVICE",
