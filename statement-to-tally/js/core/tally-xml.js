@@ -8,7 +8,7 @@
   const { nameKey } = T;
 
   // ---------- Tally XML ----------
-  const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+  const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/[<]/g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
   const ymd = d => d.replace(/-/g, '');
   const money = n => (Math.round(n * 100) / 100).toFixed(2);
 
@@ -18,14 +18,14 @@
   function ledgerXml(name, parent, extra = '') {
     return `<TALLYMESSAGE xmlns:UDF="TallyUDF">
 <LEDGER NAME="${esc(name)}" ACTION="Create">
-<NAME.LIST><NAME>${esc(name)}</NAME></NAME.LIST>
-<PARENT>${esc(parent)}</PARENT>
-<ISBILLWISEON>No</ISBILLWISEON>
-<ISCOSTCENTRESON>No</ISCOSTCENTRESON>
-<AFFECTSSTOCK>No</AFFECTSSTOCK>
-<ISDELETED>No</ISDELETED>${extra}
-</LEDGER>
-</TALLYMESSAGE>`;
+<NAME.LIST><NAME>${esc(name)}<\/NAME><\/NAME.LIST>
+<PARENT>${esc(parent)}<\/PARENT>
+<ISBILLWISEON>No<\/ISBILLWISEON>
+<ISCOSTCENTRESON>No<\/ISCOSTCENTRESON>
+<AFFECTSSTOCK>No<\/AFFECTSSTOCK>
+<ISDELETED>No<\/ISDELETED>${extra}
+<\/LEDGER>
+<\/TALLYMESSAGE>`;
   }
 
   // rows: [{date, narration, ref, debit, credit, ledger, vtype?}]
@@ -46,7 +46,7 @@
     // Ledgers already in Tally are left out entirely, so an import never touches their group or settings.
     const skip = new Set((opts.skipMasters || []).map(nameKey));
     const isSkipped = name => skip.has(nameKey(name));
-    if (opts.createBankLedger && !isSkipped(bank)) masters.push(ledgerXml(bank, opts.bankGroup || 'Bank Accounts', opts.holder ? `\n<BANKACCHOLDERNAME>${esc(opts.holder)}</BANKACCHOLDERNAME>` : ''));
+    if (opts.createBankLedger && !isSkipped(bank)) masters.push(ledgerXml(bank, opts.bankGroup || 'Bank Accounts', opts.holder ? `\n<BANKACCHOLDERNAME>${esc(opts.holder)}<\/BANKACCHOLDERNAME>` : ''));
     for (const [name, group] of Object.entries(used)) if (name !== bank && !isSkipped(name)) masters.push(ledgerXml(name, group));
     const vouchers = list.map(r => {
       const led = r.ledger || 'Suspense';
@@ -59,65 +59,65 @@
       const other = out ? -amt : amt, bk = -other;
       const d = ymd(r.date);
       const guid = voucherGuid(opts.account || bank, r);
-      const inst = r.ref ? `\n<INSTRUMENTNUMBER>${esc(r.ref)}</INSTRUMENTNUMBER>` : '';
+      const inst = r.ref ? `\n<INSTRUMENTNUMBER>${esc(r.ref)}<\/INSTRUMENTNUMBER>` : '';
       return `<TALLYMESSAGE xmlns:UDF="TallyUDF">
 <VOUCHER REMOTEID="${guid}" VCHTYPE="${esc(vname)}" ACTION="Create" OBJVIEW="Accounting Voucher View">
-<GUID>${guid}</GUID>
-<DATE>${d}</DATE>
-<EFFECTIVEDATE>${d}</EFFECTIVEDATE>
-<VOUCHERTYPENAME>${esc(vname)}</VOUCHERTYPENAME>
-<NARRATION>${esc(r.narration)}</NARRATION>
-<PARTYLEDGERNAME>${esc(bank)}</PARTYLEDGERNAME>
-<PERSISTEDVIEW>Accounting Voucher View</PERSISTEDVIEW>
-<ISINVOICE>No</ISINVOICE>
-<HASCASHFLOW>Yes</HASCASHFLOW>
+<GUID>${guid}<\/GUID>
+<DATE>${d}<\/DATE>
+<EFFECTIVEDATE>${d}<\/EFFECTIVEDATE>
+<VOUCHERTYPENAME>${esc(vname)}<\/VOUCHERTYPENAME>
+<NARRATION>${esc(r.narration)}<\/NARRATION>
+<PARTYLEDGERNAME>${esc(bank)}<\/PARTYLEDGERNAME>
+<PERSISTEDVIEW>Accounting Voucher View<\/PERSISTEDVIEW>
+<ISINVOICE>No<\/ISINVOICE>
+<HASCASHFLOW>Yes<\/HASCASHFLOW>
 <ALLLEDGERENTRIES.LIST>
-<LEDGERNAME>${esc(led)}</LEDGERNAME>
-<ISDEEMEDPOSITIVE>${other < 0 ? 'Yes' : 'No'}</ISDEEMEDPOSITIVE>
-<ISPARTYLEDGER>No</ISPARTYLEDGER>
-<ISLASTDEEMEDPOSITIVE>${other < 0 ? 'Yes' : 'No'}</ISLASTDEEMEDPOSITIVE>
-<AMOUNT>${money(other)}</AMOUNT>
-</ALLLEDGERENTRIES.LIST>
+<LEDGERNAME>${esc(led)}<\/LEDGERNAME>
+<ISDEEMEDPOSITIVE>${other < 0 ? 'Yes' : 'No'}<\/ISDEEMEDPOSITIVE>
+<ISPARTYLEDGER>No<\/ISPARTYLEDGER>
+<ISLASTDEEMEDPOSITIVE>${other < 0 ? 'Yes' : 'No'}<\/ISLASTDEEMEDPOSITIVE>
+<AMOUNT>${money(other)}<\/AMOUNT>
+<\/ALLLEDGERENTRIES.LIST>
 <ALLLEDGERENTRIES.LIST>
-<LEDGERNAME>${esc(bank)}</LEDGERNAME>
-<ISDEEMEDPOSITIVE>${bk < 0 ? 'Yes' : 'No'}</ISDEEMEDPOSITIVE>
-<ISPARTYLEDGER>Yes</ISPARTYLEDGER>
-<ISLASTDEEMEDPOSITIVE>${bk < 0 ? 'Yes' : 'No'}</ISLASTDEEMEDPOSITIVE>
-<AMOUNT>${money(bk)}</AMOUNT>
+<LEDGERNAME>${esc(bank)}<\/LEDGERNAME>
+<ISDEEMEDPOSITIVE>${bk < 0 ? 'Yes' : 'No'}<\/ISDEEMEDPOSITIVE>
+<ISPARTYLEDGER>Yes<\/ISPARTYLEDGER>
+<ISLASTDEEMEDPOSITIVE>${bk < 0 ? 'Yes' : 'No'}<\/ISLASTDEEMEDPOSITIVE>
+<AMOUNT>${money(bk)}<\/AMOUNT>
 <BANKALLOCATIONS.LIST>
-<DATE>${d}</DATE>
-<INSTRUMENTDATE>${d}</INSTRUMENTDATE>
-<TRANSACTIONTYPE>${esc(opts.txnType || 'Cheque')}</TRANSACTIONTYPE>
-<PAYMENTFAVOURING>${esc(led)}</PAYMENTFAVOURING>${inst}
-<STATUS>No</STATUS>
-<PAYMENTMODE>Transacted</PAYMENTMODE>
-<BANKPARTYNAME>${esc(led)}</BANKPARTYNAME>
-<ISCONNECTEDPAYMENT>No</ISCONNECTEDPAYMENT>
-<AMOUNT>${money(bk)}</AMOUNT>
-</BANKALLOCATIONS.LIST>
-</ALLLEDGERENTRIES.LIST>
-</VOUCHER>
-</TALLYMESSAGE>`;
+<DATE>${d}<\/DATE>
+<INSTRUMENTDATE>${d}<\/INSTRUMENTDATE>
+<TRANSACTIONTYPE>${esc(opts.txnType || 'Cheque')}<\/TRANSACTIONTYPE>
+<PAYMENTFAVOURING>${esc(led)}<\/PAYMENTFAVOURING>${inst}
+<STATUS>No<\/STATUS>
+<PAYMENTMODE>Transacted<\/PAYMENTMODE>
+<BANKPARTYNAME>${esc(led)}<\/BANKPARTYNAME>
+<ISCONNECTEDPAYMENT>No<\/ISCONNECTEDPAYMENT>
+<AMOUNT>${money(bk)}<\/AMOUNT>
+<\/BANKALLOCATIONS.LIST>
+<\/ALLLEDGERENTRIES.LIST>
+<\/VOUCHER>
+<\/TALLYMESSAGE>`;
     });
-    const company = opts.company ? `\n<SVCURRENTCOMPANY>${esc(opts.company)}</SVCURRENTCOMPANY>` : '';
+    const company = opts.company ? `\n<SVCURRENTCOMPANY>${esc(opts.company)}<\/SVCURRENTCOMPANY>` : '';
     const xml = `<ENVELOPE>
 <HEADER>
-<TALLYREQUEST>Import Data</TALLYREQUEST>
-</HEADER>
+<TALLYREQUEST>Import Data<\/TALLYREQUEST>
+<\/HEADER>
 <BODY>
 <IMPORTDATA>
 <REQUESTDESC>
 <REPORTNAME>${part === 'vouchers' ? 'Vouchers' : 'All Masters'}<\/REPORTNAME>
 <STATICVARIABLES>${company}
-<SVOverwriteImpVch>Yes</SVOverwriteImpVch>
-</STATICVARIABLES>
-</REQUESTDESC>
+<SVOverwriteImpVch>Yes<\/SVOverwriteImpVch>
+<\/STATICVARIABLES>
+<\/REQUESTDESC>
 <REQUESTDATA>
 ${(part === 'vouchers' ? [] : masters).concat(part === 'masters' ? [] : vouchers).join('\n')}
-</REQUESTDATA>
-</IMPORTDATA>
+<\/REQUESTDATA>
+<\/IMPORTDATA>
 <\/BODY>
-</ENVELOPE>
+<\/ENVELOPE>
 `;
     return { xml, masters: part === 'vouchers' ? 0 : masters.length, vouchers: part === 'masters' ? 0 : vouchers.length };
   }

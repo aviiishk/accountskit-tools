@@ -103,9 +103,7 @@ async function readPdf(file, password) {
 }
 
 async function readSheet(file) {
-  const buf = await file.arrayBuffer();
-  const wb = XLSX.read(buf, { type: 'array', cellDates: true, raw: false });
-  const sheets = wb.SheetNames.map(name => ({ name, grid: XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: true, defval: '' }) }));
+  const sheets = C.workbookSheets(XLSX, new Uint8Array(await file.arrayBuffer()), file.name);
   return C.readTables(sheets, null);
 }
 
@@ -138,7 +136,7 @@ async function runOcr() {
     }
   } finally { await worker.terminate(); }
   const res = C.readStatement(pages, null);
-  res.warnings = ['Read with OCR: check every row against the statement before export.'].concat(res.warnings || []);
+  res.ocr = true;
   if (!res.rows.length) { noRows(res); return; }
   start(res, (pendingFile && pendingFile.name) || 'scanned.pdf');
   msg('');
@@ -149,7 +147,7 @@ function start(res, fileName) {
   const groups = prefs.groups || {};
   S.rows = res.rows.map(r => ({ ...r, ledger: 'Suspense', vtype: '' }));
   S.opening = res.opening; S.closing = res.closing; S.meta = res.meta || {}; S.fileName = fileName; S.warnings = res.warnings || [];
-  S.read = { score: res.score, strategy: res.strategy, accept: res.accept, reason: res.reason, options: res.options, layout: res.layout, join: res.join, sheet: res.sheet };
+  S.read = { score: res.score, strategy: res.strategy, accept: res.accept, reason: res.reason, options: res.options, layout: res.layout, join: res.join, sheet: res.sheet, ocr: !!res.ocr };
   S.ledgers = { Suspense: { group: 'Suspense A/c', create: true } };
   S.from = S.rows[0].date; S.to = S.rows[S.rows.length - 1].date;
   S.bank = (prefs.banks || {})[S.meta.account] || (S.meta.bank ? S.meta.bank + (S.meta.account ? ' - ' + S.meta.account.slice(-4) : '') : '');
@@ -281,8 +279,12 @@ function renderFigs() {
   ];
   $('figs').innerHTML = items.map(([k, v, c, cap]) => `<div class="stat"><small>${k}<\/small><strong class="${c}">${esc(v)}<\/strong><span class="cap">${esc(cap)}<\/span><\/div>`).join('');
   const ch = $('check');
+  // OCR can misread a name or a narration even when every balance adds up.
+  const ocr = S.read && S.read.ocr ? ' Read with OCR: check every row against the statement before export.' : '';
   if (passed) {
-    ch.className = 'good'; ch.textContent = `Balance check passed: opening ₹${fmt(S.opening)} − withdrawals + deposits = closing ₹${fmt(S.closing)}. All ${S.rows.length} rows match the statement.` + (S.autoNote ? ' ' + S.autoNote : '');
+    ch.className = 'good'; ch.textContent = `Balance check passed: opening ₹${fmt(S.opening)} − withdrawals + deposits = closing ₹${fmt(S.closing)}. All ${S.rows.length} rows match the statement.` + ocr + (S.autoNote ? ' ' + S.autoNote : '');
+  } else if (ocr) {
+    ch.className = 'bad'; ch.textContent = `${bad} row(s) do not match the statement balance (highlighted).` + ocr;
   } else {
     ch.className = 'bad'; ch.textContent = `${bad} row(s) do not match the statement balance (highlighted). Pick "Balance mismatches" to see them and fix the amounts before exporting.` + (S.warnings || []).filter(w => !/running balance/.test(w)).map(w => ' ' + w).join('');
   }
@@ -309,17 +311,17 @@ function renderRows() {
   const rows = visible();
   const shown = rows.slice(0, limit);
   $('tb').innerHTML = shown.map(r => `<tr data-id="${r.id}" class="${r.ok ? '' : 'mis'}${r._sel ? ' sel' : ''}${r.vtype === 'Skip' ? ' skip' : ''}">
-<td><input type="checkbox" class="pick" ${r._sel ? 'checked' : ''} aria-label="Tick row"></td>
-<td class="d">${dmy(r.date)}</td>
-<td class="nar"><span class="nar-in" contenteditable="plaintext-only" spellcheck="false" role="textbox" aria-label="Narration">${esc(r.narration)}</span></td>
-<td class="ref">${esc(r.ref)}</td>
-<td class="n dr">${r.debit ? fmt(r.debit) : ''}</td>
-<td class="n cr">${r.credit ? fmt(r.credit) : ''}</td>
-<td class="n" title="${r.ok ? '' : 'Calculated: ' + fmt(r.calc)}">${fmt(r.balance)}</td>
-<td><input class="led${(r.ledger || 'Suspense') === 'Suspense' ? ' is-sus' : ''}" list="ledgerList" value="${esc(r.ledger)}" aria-label="Ledger"></td>
-<td><select class="vt" aria-label="Voucher type">${['', 'Payment', 'Receipt', 'Contra', 'Skip'].map(v => `<option value="${v}" ${r.vtype === v ? 'selected' : ''}>${v || 'Auto'}</option>`).join('')}</select></td>
-</tr>`).join('');
-  $('more').innerHTML = rows.length > limit ? `Showing ${limit} of ${rows.length} rows. <button type="button" id="moreBtn">Show all</button>` : `${rows.length} of ${S.rows.length} rows`;
+<td><input type="checkbox" class="pick" ${r._sel ? 'checked' : ''} aria-label="Tick row"><\/td>
+<td class="d">${dmy(r.date)}<\/td>
+<td class="nar"><span class="nar-in" contenteditable="plaintext-only" spellcheck="false" role="textbox" aria-label="Narration">${esc(r.narration)}<\/span><\/td>
+<td class="ref">${esc(r.ref)}<\/td>
+<td class="n dr">${r.debit ? fmt(r.debit) : ''}<\/td>
+<td class="n cr">${r.credit ? fmt(r.credit) : ''}<\/td>
+<td class="n" title="${r.ok ? '' : 'Calculated: ' + fmt(r.calc)}">${fmt(r.balance)}<\/td>
+<td><input class="led${(r.ledger || 'Suspense') === 'Suspense' ? ' is-sus' : ''}" list="ledgerList" value="${esc(r.ledger)}" aria-label="Ledger"><\/td>
+<td><select class="vt" aria-label="Voucher type">${['', 'Payment', 'Receipt', 'Contra', 'Skip'].map(v => `<option value="${v}" ${r.vtype === v ? 'selected' : ''}>${v || 'Auto'}<\/option>`).join('')}<\/select><\/td>
+<\/tr>`).join('');
+  $('more').innerHTML = rows.length > limit ? `Showing ${limit} of ${rows.length} rows. <button type="button" id="moreBtn">Show all<\/button>` : `${rows.length} of ${S.rows.length} rows`;
   $('all').checked = shown.length > 0 && shown.every(r => r._sel);
 }
 
@@ -341,10 +343,10 @@ function filterLedgers() {
   const q = box.hidden ? '' : box.value.trim().toLowerCase();
   for (const d of items) d.hidden = !!q && !d.dataset.l.toLowerCase().includes(q);
 }
-function fillGroupAll() { $('groupAll').innerHTML = '<option value="">Move all party ledgers to…</option>' + GROUPS.map(g => `<option>${esc(g)}</option>`).join(''); }
+function fillGroupAll() { $('groupAll').innerHTML = '<option value="">Move all party ledgers to…<\/option>' + GROUPS.map(g => `<option>${esc(g)}<\/option>`).join(''); }
 fillGroupAll();
 function renderRules() {
-  $('rules').innerHTML = S.rules.map((r, i) => `<div class="rule" data-i="${i}"><input class="rm" value="${esc(r.m)}" placeholder="Narration contains" aria-label="Narration contains"><span class="arr" aria-hidden="true">→<\/span><input class="rl" value="${esc(r.l)}" list="ledgerList" placeholder="Ledger" aria-label="Ledger"><button type="button" class="rx" aria-label="Remove rule">×</button></div>`).join('');
+  $('rules').innerHTML = S.rules.map((r, i) => `<div class="rule" data-i="${i}"><input class="rm" value="${esc(r.m)}" placeholder="Narration contains" aria-label="Narration contains"><span class="arr" aria-hidden="true">→<\/span><input class="rl" value="${esc(r.l)}" list="ledgerList" placeholder="Ledger" aria-label="Ledger"><button type="button" class="rx" aria-label="Remove rule">×<\/button><\/div>`).join('');
 }
 function renderList() {
   const names = new Set(['Suspense', 'Cash', 'Bank Charges', 'Bank Interest', ...Object.keys(S.ledgers), ...S.rules.map(r => r.l), ...Object.keys(prefs.groups || {})]);

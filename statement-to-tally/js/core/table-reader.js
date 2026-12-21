@@ -68,7 +68,9 @@
         if (nums.length >= 2) { if (opening == null) opening = signed(nums[0]); closingStmt = signed(nums[nums.length - 1]); }
         continue;
       }
-      const date = parseDate(row[ix('date')], opts.dateOrder);
+      // an Excel serial in a CSV arrives as text ("46145")
+      const dv = row[ix('date')];
+      const date = parseDate(typeof dv === 'string' && /^\d{5}(\.\d+)?$/.test(dv.trim()) ? +dv : dv, opts.dateOrder);
       if (!date) {
         if (/opening balance.*\bdr\s*count/i.test(rowText)) { summaryNext = true; lastRow = null; continue; }
         if (OPENING_ROW.test(rowText)) { const b = parseAmount(cell(row, 'balance')); if (b && opening == null) opening = signed(b); lastRow = null; continue; }
@@ -126,5 +128,13 @@
     return best;
   }
 
-  return { findHeader, parseTable, readTables };
+  // A workbook file → [{name, grid}]. XLSX is SheetJS (window.XLSX or require('xlsx')). CSV/TXT cells stay text, so
+  // "01/07/26" is not turned into a US date before the reader sees it (dates are always read day first).
+  function workbookSheets(XLSX, data, fileName) {
+    const text = /\.(csv|txt)$/i.test(fileName || '');
+    const wb = XLSX.read(data, { type: 'array', cellDates: true, raw: text, dense: false });
+    return wb.SheetNames.map(name => ({ name, grid: XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: true, defval: '' }) }));
+  }
+
+  return { findHeader, parseTable, readTables, workbookSheets };
 });

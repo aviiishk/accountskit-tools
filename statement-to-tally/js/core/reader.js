@@ -171,7 +171,7 @@
 
   // Lines that end the table or are not transactions (summaries, page furniture, disclaimers).
   const FOOTER = /statement generated|page \d+ of \d+|^page\s*(no\.?\s*:?\s*)?\d+|closing balance|total|carried forward|brought forward|c\/f\b|end of statement|this is a computer|computer generated|clrbal|statement summary|never share|registered office|unless the constituent|please examine|any discrepancy|\+{4}|\*\s*-{3}/i;
-  const OPENING_ROW = /opening balance|balance b\/?f|brought forward|^\s*b\/f\b/i;
+  const OPENING_ROW = /opening balance|balance b\/?f|brought forward|(?:^|\s)b\/f\b/i;
   // A date cut short by a wrap or a page break: "01-NOV-", "10 Sep", "12/04".
   const PARTIAL_DATE = /^\d{1,2}[-\/. ]?([A-Za-z]{3,9}|\d{1,2})[-\/. ]?$/;
   // A bare date or time fragment ("2026", "09:51:03 AM", "17/12/2026 19:05:54") is not narration.
@@ -188,7 +188,7 @@
     return top / b.length >= 0.8 ? '' : ' ';
   }
   const joinPieces = (parts, glue) => norm(parts.filter(Boolean).join(glue));
-  // A reference at the end of the narration goes to Ref: "Chq: 612345678901", "Cheque No: X", "Ref: X".
+  // A reference at the end of the narration goes to Ref: "Chq: 000123", "Cheque No: X", "Ref: X".
   function chqToRef(r) {
     const m = r.narration.match(/\s*Chq\s*:?\s*(\d{4,})$/i) || r.narration.match(/\s*(?:Cheque\s*No\.?|Ref(?:\s*No\.?)?)\s*:\s*([A-Za-z0-9\-\/]+)$/i);
     if (m && !r.ref) { r.ref = m[1]; r.narration = r.narration.slice(0, m.index).trim(); }
