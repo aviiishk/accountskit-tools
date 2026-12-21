@@ -18,6 +18,7 @@ const SUITES = [
   ['real statements', 'test-real.js'],
   ['XML goldens', 'test-golden.js'],
   ['mapping screen', 'test-mapping-ui.js'],
+  ['UI (review)', 'test-ui.js'],
   ['OCR', 'test-ocr.js'],
   ['performance', 'test-perf.js']
 ];

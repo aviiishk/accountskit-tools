@@ -21,7 +21,7 @@ const dmy = d => d ? d.split('-').reverse().join('/') : '';
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 let S = { rows: [], opening: null, closing: null, meta: {}, fileName: '', ledgers: {}, rules: null, bank: '', company: '', from: '', to: '', mkBank: false };
-let undoStack = [], limit = 500, pendingFile = null, downloads = null;
+let undoStack = [], pendingFile = null, downloads = null;
 
 // ---------- storage of preferences ----------
 function loadPrefs() {
@@ -312,10 +312,15 @@ function undo() {
 }
 
 // ---------- rendering ----------
+// Upload → Review → Export: the step shown is "on", the ones before it "done".
+function step(n) {
+  [1, 2, 3].forEach(i => { const e = $('s' + i); e.classList.toggle('on', i === n); e.classList.toggle('done', i < n); if (i === n) e.setAttribute('aria-current', 'step'); else e.removeAttribute('aria-current'); });
+}
 function show() {
   $('drop').style.display = 'none'; $('banks').style.display = 'none'; $('review').classList.add('show');
-  $('s1').classList.remove('on'); $('s2').classList.add('on'); $('s3').classList.add('on');
-  $('bank').value = S.bank; $('company').value = S.company || ''; $('from').value = S.from; $('to').value = S.to; $('mkBank').checked = !!S.mkBank;
+  step(2);
+  $('tablebox').scrollTop = 0;
+  $('bank').value = S.bank; $('bankGroup').value = S.bankGroup || 'Bank Accounts'; $('company').value = S.company || ''; $('from').value = S.from; $('to').value = S.to; $('mkBank').checked = !!S.mkBank;
   $('fname').textContent = S.fileName;
   loadTL(); markExisting();
   renderAll();
@@ -343,6 +348,9 @@ function renderFigs() {
     ['Transactions', S.rows.length, '', `${S.rows.length - nSus} mapped · ${nSus} in Suspense`],
     ['Balance check', passed ? 'Passed' : bad ? `${bad} mismatch${bad === 1 ? '' : 'es'}` : 'Closing differs', passed ? 'cr' : 'dr', passed ? 'Every row matches the statement' : 'Fix before exporting']
   ];
+  const bb = $('balBadge');
+  bb.className = 'score ' + (passed ? 'green' : 'red');
+  bb.textContent = passed ? `✓ Balanced: ${S.rows.length} of ${S.rows.length} rows match` : bad ? `${bad} of ${S.rows.length} rows do not match` : 'Closing balance differs';
   $('figs').innerHTML = items.map(([k, v, c, cap]) => `<div class="stat"><small>${k}<\/small><strong class="${c}">${esc(v)}<\/strong><span class="cap">${esc(cap)}<\/span><\/div>`).join('');
   const ch = $('check');
   // OCR can misread a name or a narration even when every balance adds up.
@@ -376,22 +384,75 @@ function visible() {
   });
 }
 
-function renderRows() {
-  const rows = visible();
-  const shown = rows.slice(0, limit);
-  $('tb').innerHTML = shown.map(r => `<tr data-id="${r.id}" class="${r.ok ? '' : 'mis'}${r._sel ? ' sel' : ''}${r.vtype === 'Skip' ? ' skip' : ''}">
+// The grid is virtual: up to VIRTUAL rows are all drawn; beyond that only the rows in view and a margin, with
+// spacers above and below (the rows' height is fixed), redrawn as the grid scrolls.
+const VIRTUAL = 200, MARGIN = 40;
+let VIEW = { rows: [], start: 0, end: 0, rh: 49 };
+function rowHtml(r, i) {
+  return `<tr data-id="${r.id}" aria-rowindex="${i + 2}" class="${r.ok ? '' : 'mis'}${r._sel ? ' sel' : ''}${r.vtype === 'Skip' ? ' skip' : ''}${(r.ledger || 'Suspense') === 'Suspense' ? ' sus' : ''}">
 <td><input type="checkbox" class="pick" ${r._sel ? 'checked' : ''} aria-label="Tick row"><\/td>
 <td class="d">${dmy(r.date)}<\/td>
 <td class="nar"><span class="nar-in" contenteditable="plaintext-only" spellcheck="false" role="textbox" aria-label="Narration">${esc(r.narration)}<\/span><\/td>
-<td class="ref">${esc(r.ref)}<\/td>
+<td class="ref"><span class="ref-in" title="${esc(r.ref)}">${esc(r.ref)}<\/span><\/td>
 <td class="n dr">${r.debit ? fmt(r.debit) : ''}<\/td>
 <td class="n cr">${r.credit ? fmt(r.credit) : ''}<\/td>
 <td class="n" title="${r.ok ? '' : 'Calculated: ' + fmt(r.calc)}">${fmt(r.balance)}<\/td>
 <td><input class="led${(r.ledger || 'Suspense') === 'Suspense' ? ' is-sus' : ''}" list="ledgerList" value="${esc(r.ledger)}" aria-label="Ledger"><\/td>
 <td><select class="vt" aria-label="Voucher type">${['', 'Payment', 'Receipt', 'Contra', 'Skip'].map(v => `<option value="${v}" ${r.vtype === v ? 'selected' : ''}>${v || 'Auto'}<\/option>`).join('')}<\/select><\/td>
-<\/tr>`).join('');
-  $('more').innerHTML = rows.length > limit ? `Showing ${limit} of ${rows.length} rows. <button type="button" id="moreBtn">Show all<\/button>` : `${rows.length} of ${S.rows.length} rows`;
-  $('all').checked = shown.length > 0 && shown.every(r => r._sel);
+<\/tr>`;
+}
+function windowOf(n) {
+  if (n <= VIRTUAL) return [0, n];
+  const box = $('tablebox'), rh = VIEW.rh;
+  const first = Math.floor(Math.max(0, box.scrollTop - 48) / rh);
+  const start = Math.max(0, first - MARGIN);
+  return [start, Math.min(n, first + Math.ceil((box.clientHeight || 600) / rh) + MARGIN)];
+}
+function renderRows() {
+  const rows = visible();
+  const [start, end] = windowOf(rows.length);
+  VIEW = Object.assign(VIEW, { rows, start, end });
+  $('tb').innerHTML = rows.slice(start, end).map((r, k) => rowHtml(r, start + k)).join('');
+  const tr = $('tb').firstElementChild;
+  if (tr && tr.offsetHeight) VIEW.rh = tr.offsetHeight;
+  $('padTop').firstElementChild.style.height = (start * VIEW.rh) + 'px';
+  $('padBot').firstElementChild.style.height = ((rows.length - end) * VIEW.rh) + 'px';
+  $('grid').setAttribute('aria-rowcount', rows.length + 1);
+  $('more').textContent = `${rows.length} of ${S.rows.length} rows`;
+  $('all').checked = rows.length > 0 && rows.every(r => r._sel);
+}
+// redraw the window when the view nears its edge (not while a cell in it is being edited)
+let scrollQueued = false;
+$('tablebox').addEventListener('scroll', () => {
+  if (scrollQueued || VIEW.rows.length <= VIRTUAL) return;
+  scrollQueued = true;
+  requestAnimationFrame(() => {
+    scrollQueued = false;
+    if ($('tb').contains(document.activeElement)) return;
+    const [s, e] = windowOf(VIEW.rows.length);
+    if (s !== VIEW.start || e !== VIEW.end) renderRows();
+  });
+});
+$('tb').addEventListener('focusout', () => setTimeout(() => {
+  if (VIEW.rows.length <= VIRTUAL || $('tb').contains(document.activeElement)) return;
+  const [s, e] = windowOf(VIEW.rows.length);
+  if (s !== VIEW.start || e !== VIEW.end) renderRows();
+}));
+// Focus a cell of a row (drawing the row first when it is outside the window).
+const CELLS = ['pick', 'nar-in', 'led', 'vt'];
+function focusCell(id, cls) {
+  let el = $('tb').querySelector(`tr[data-id="${id}"] .${cls}`);
+  if (!el) {
+    const i = VIEW.rows.findIndex(r => r.id === id); if (i < 0) return;
+    $('tablebox').scrollTop = Math.max(0, i * VIEW.rh - $('tablebox').clientHeight / 2);
+    renderRows();
+    el = $('tb').querySelector(`tr[data-id="${id}"] .${cls}`);
+  }
+  if (!el) return;
+  el.focus();
+  el.closest('tr').scrollIntoView({ block: 'nearest' });
+  if (cls === 'nar-in') { const s = getSelection(), rg = document.createRange(); rg.selectNodeContents(el); rg.collapse(false); s.removeAllRanges(); s.addRange(rg); }
+  else if (cls === 'led') el.select();
 }
 
 function renderLedgers() {
@@ -523,7 +584,7 @@ function exportOpts() {
   const typed = $('bank').value.trim(), bank = inTally(typed);
   return {
     bankLedger: bank, company: $('company').value.trim(), from: $('from').value, to: $('to').value,
-    createBankLedger: $('mkBank').checked, holder: S.meta.holder, account: S.meta.account || '',
+    createBankLedger: $('mkBank').checked, bankGroup: $('bankGroup').value, holder: S.meta.holder, account: S.meta.account || '',
     ledgers: Object.fromEntries(Object.entries(S.ledgers).map(([k, v]) => [k, v.group])),
     // No master is ever written for a ledger that is in Tally (the bank ledger included), nor for an unticked one.
     skipMasters: Object.entries(S.ledgers).filter(([k, v]) => !v.create || v.exists || tallyName(k)).map(([k]) => inTally(k)).concat(tallyName(bank) ? [bank] : [])
@@ -611,14 +672,16 @@ $('file').onchange = () => { const f = $('file').files[0]; if (f) readFile(f); $
 ['dragleave', 'drop'].forEach(t => $('zone').addEventListener(t, e => { e.preventDefault(); $('zone').classList.remove('over'); }));
 $('zone').addEventListener('drop', e => { const f = e.dataTransfer.files[0]; if (f) readFile(f); });
 $('pw').onsubmit = e => { e.preventDefault(); if (pendingFile) readFile(pendingFile, $('pwd').value); };
-$('back').onclick = () => { $('review').classList.remove('show'); $('drop').style.display = ''; $('banks').style.display = ''; $('s1').classList.add('on'); $('s2').classList.remove('on'); $('s3').classList.remove('on'); S.rows = []; snapshot(); };
+$('back').onclick = () => { $('review').classList.remove('show'); $('drop').style.display = ''; $('banks').style.display = ''; step(1); S.rows = []; snapshot(); };
+// working in the export panel is the Export step
+['focusin', 'click'].forEach(ev => $('exportPanel').addEventListener(ev, () => { if (S.rows.length) step(3); }));
+$('grid').addEventListener('focusin', () => { if (S.rows.length) step(2); });
 
-$('q').oninput = () => { limit = 500; renderRows(); };
-$('filter').onchange = () => { limit = 500; renderRows(); };
+$('q').oninput = () => { $('tablebox').scrollTop = 0; renderRows(); };
+$('filter').onchange = () => { $('tablebox').scrollTop = 0; renderRows(); };
 $('adjust').onclick = () => openMapping(null, S.fileName, false);
 $('check').addEventListener('click', e => { if (e.target.id === 'adjust2') openMapping(null, S.fileName, false); });
-$('more').onclick = e => { if (e.target.id === 'moreBtn') { limit = 1e9; renderRows(); } };
-$('all').onchange = () => { const v = $('all').checked; visible().slice(0, limit).forEach(r => r._sel = v); renderRows(); };
+$('all').onchange = () => { const v = $('all').checked; visible().forEach(r => r._sel = v); renderRows(); };
 
 const rowOf = el => S.rows[+el.closest('tr').dataset.id - 1];
 $('tb').addEventListener('change', e => {
@@ -641,7 +704,41 @@ $('tb').addEventListener('focusout', e => {
   const r = rowOf(t), v = t.textContent.replace(/\s+/g, ' ').trim();
   if (v !== r.narration) { pushUndo(); r.narration = v; snapshot(); }
 });
-$('tb').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.classList.contains('nar-in')) { e.preventDefault(); e.target.blur(); } });
+// Keyboard: ↑ ↓ between rows (in the ledger box ↓ opens the suggestions), ← → between cells (from the start or
+// the end of the text), Enter saves and goes down, Esc puts a narration back as it was.
+$('tb').addEventListener('keydown', e => {
+  const t = e.target, cls = CELLS.find(c => t.classList.contains(c));
+  if (!cls || e.altKey || e.ctrlKey || e.metaKey) return;
+  const r = rowOf(t), i = VIEW.rows.indexOf(r), c = CELLS.indexOf(cls);
+  const go = (di, dc) => {
+    const ni = i + di, nc = c + dc;
+    if (ni < 0 || ni >= VIEW.rows.length || nc < 0 || nc >= CELLS.length) return false;
+    e.preventDefault();
+    const id = VIEW.rows[ni].id;
+    t.blur(); // saves the edit first (it may redraw the rows)
+    focusCell(id, CELLS[nc]);
+    return true;
+  };
+  const text = cls === 'nar-in' ? t.textContent : cls === 'led' ? t.value : '';
+  const caret = cls === 'nar-in' ? (() => { const s = getSelection(); return s.rangeCount && s.isCollapsed ? (s.anchorOffset === 0 && (s.anchorNode === t || s.anchorNode === t.firstChild) ? 'start' : s.anchorOffset === (s.anchorNode.textContent || '').length && (s.anchorNode === t.lastChild || s.anchorNode === t) ? 'end' : '') : ''; })()
+    : cls === 'led' ? (t.selectionStart === 0 && t.selectionEnd === 0 ? 'start' : t.selectionStart === text.length ? 'end' : '') : 'both';
+  if (e.key === 'Escape' && cls === 'nar-in') { e.preventDefault(); t.textContent = r.narration; t.blur(); return; }
+  if (e.key === 'Enter') { if (cls === 'nar-in' || cls === 'led') { e.preventDefault(); if (!go(1, 0)) t.blur(); } return; }
+  if (e.key === 'ArrowDown' && cls !== 'led') { go(1, 0); return; }
+  if (e.key === 'ArrowUp' && cls !== 'led') { go(-1, 0); return; }
+  if (e.key === 'ArrowLeft' && (caret === 'start' || caret === 'both' || (cls === 'led' && !text))) { go(0, -1); return; }
+  if (e.key === 'ArrowRight' && (caret === 'end' || caret === 'both')) { go(0, 1); }
+});
+// Ctrl+Z: the app's undo, except inside a box with an edit not saved yet (that is the box's own undo)
+document.addEventListener('keydown', e => {
+  if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'z' || !$('review').classList.contains('show') || STT.mapping.isOpen()) return;
+  const t = e.target;
+  const unsaved = t.classList && (t.classList.contains('nar-in') ? t.textContent.replace(/\s+/g, ' ').trim() !== rowOf(t).narration
+    : t.classList.contains('led') ? t.value !== t.defaultValue : (t.tagName === 'INPUT' && t.type !== 'checkbox') || t.tagName === 'TEXTAREA');
+  if (unsaved) return;
+  e.preventDefault();
+  if (undoStack.length) { undo(); toast('Undone'); } else toast('Nothing to undo');
+});
 $('bulkApply').onclick = () => {
   const sel = S.rows.filter(r => r._sel);
   if (!sel.length) { toast('Tick some rows first'); return; }
@@ -691,6 +788,7 @@ $('ledgers').addEventListener('change', e => {
 // The ledger list is saved per company: switching the company switches the list.
 $('company').addEventListener('change', () => { loadTL(); if (S.rows.length) { markExisting(); renderAll(); snapshot(); } });
 $('mkBank').onchange = () => { S.mkBank = $('mkBank').checked; snapshot(); };
+$('bankGroup').onchange = () => { S.bankGroup = $('bankGroup').value; snapshot(); };
 
 $('tlPick').onclick = () => $('tlFile').click();
 $('tlFile').onchange = () => { const f = [...$('tlFile').files]; if (f.length) readLedgerList(f).catch(e => toast('Could not read that file: ' + (e.message || e))); $('tlFile').value = ''; };
@@ -717,6 +815,28 @@ $('tlStatus').onclick = e => {
 $('viewXml').onclick = () => { const r = buildXml(); if (!r) return; $('dlgT').textContent = `Tally XML · ${r.n} vouchers`; $('out').value = r.xml; $('dlg').showModal(); };
 $('copy').onclick = async () => { try { await navigator.clipboard.writeText($('out').value); toast('XML copied'); } catch (e) { $('out').select(); toast('Press Ctrl+C to copy'); } };
 $('close').onclick = () => $('dlg').close();
+// The import steps as a text file: which file goes where in Tally, and what to check afterwards.
+function instructions() {
+  const o = exportOpts(), b = baseName();
+  const rows = S.rows.filter(x => x.vtype !== 'Skip' && (!o.from || x.date >= o.from) && (!o.to || x.date <= o.to));
+  const sus = rows.filter(x => (x.ledger || 'Suspense') === 'Suspense').length;
+  const make = Object.entries(S.ledgers).filter(([k, v]) => v.create && !v.exists && !tallyName(k));
+  const L = [
+    `Importing ${S.fileName || 'the statement'} into Tally`, '',
+    `Bank ledger: ${o.bankLedger || '(enter it on the page before downloading)'}${o.createBankLedger ? ` (created under ${o.bankGroup})` : ' (must already exist in Tally)'}`,
+    `Company: ${o.company || 'the company open in Tally'}`,
+    `Period: ${dmy(o.from)} to ${dmy(o.to)} · ${rows.length} vouchers`, '',
+    `1. In Tally open the company, then Gateway of Tally → Import (Alt+O) → Masters.`,
+    `   Choose ${b}_step1_ledgers.xml and "Ignore duplicates" when asked. It creates ${make.length + (o.createBankLedger ? 1 : 0)} ledger(s).`,
+    `2. Import (Alt+O) → Transactions. Choose ${b}_step2_vouchers.xml.`,
+    `   Keep "Overwrite voucher when a voucher with same GUID exists" set to Yes: importing again replaces the vouchers instead of adding copies.`,
+    `3. Check: the bank ledger's closing balance on ${dmy(o.to)} should be ₹${fmt(S.closing)} (the statement's).`,
+    sus ? `4. ${sus} voucher(s) go to Suspense A/c: move them to the right ledgers in Tally, or set them on the page and export again.` : '4. No voucher goes to Suspense A/c.',
+    '', 'Ledgers created in step 1:', ...(make.length ? make.map(([k, v]) => `  ${k} → ${v.group}`) : ['  (none)'])
+  ];
+  return L.join('\r\n') + '\r\n';
+}
+$('dlHow').onclick = () => { save(baseName() + '_import_instructions.txt', instructions(), 'text/plain'); activity('Instructions downloaded', 'Import steps for Tally', null, 'dl'); };
 $('dlCsv').onclick = () => save(baseName() + '.csv', C.toCsv(S.rows), 'text/csv');
 $('dlCsv').addEventListener('click', () => activity('CSV downloaded', `${S.rows.length} rows`, null, 'dl'));
 $('dlXlsx').onclick = () => {
@@ -748,15 +868,6 @@ function renderActivity() {
 renderActivity();
 $('actClear').onclick = () => { ACT.length = 0; renderActivity(); };
 $('ledSearch').oninput = filterLedgers;
-// Theme: follows the system until the toggle is used, then the choice is kept in 'stt.theme'.
-function setTheme(t, keep) {
-  document.documentElement.dataset.theme = t;
-  $('themeToggle').setAttribute('aria-pressed', t === 'dark');
-  if (keep) try { localStorage.setItem('stt.theme', t); } catch (e) { }
-}
-setTheme(document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
-$('themeToggle').onclick = () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark', true);
-try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', e => { if (!localStorage.getItem('stt.theme')) setTheme(e.matches ? 'dark' : 'light'); }); } catch (e) { }
 $('tb').addEventListener('input', e => { const t = e.target; if (t.classList.contains('led')) t.classList.toggle('is-sus', (t.value.trim() || 'Suspense') === 'Suspense'); });
 new MutationObserver(() => { const e = $('toast'); e.classList.toggle('warn', /cancel|block|could not|enter the|tick some|no rows|no suspense|no party|no new|did not/i.test(e.textContent)); }).observe($('toast'), { childList: true, characterData: true, subtree: true });
 
