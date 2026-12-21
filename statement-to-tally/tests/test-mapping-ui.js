@@ -6,6 +6,7 @@ const path = require('path');
 const { t } = require('./lib/check');
 const { launch } = require('./lib/browser');
 const { serve } = require('./lib/server');
+const { contrastIn } = require('./lib/contrast');
 const { REAL, realPath, haveReal } = require('./lib/real');
 
 const ROOT = path.join(__dirname, '..');
@@ -208,6 +209,14 @@ module.exports = async function run() {
       });
       t.eq('fragmented monospace PDF: no two drawn tokens overlap in the preview', clash.slice(0, 5), []);
       await page.screenshot({ path: path.join(SHOTS, 'mapping-fragmented-mono.png'), fullPage: true });
+      // the bands, chips, header row and badge in both themes (WCAG AA), with a screenshot of each
+      for (const th of ['light', 'dark']) {
+        await page.evaluate(v => STT_THEME.set(v), th);
+        await new Promise(r => setTimeout(r, 400));
+        t.eq(`${th}: no text under AA contrast in Adjust reading (bands, chips, header row)`, await page.evaluate(contrastIn, '#review'), []);
+        await page.screenshot({ path: path.join(SHOTS, `mapping-${th}.png`), fullPage: false });
+      }
+      await page.evaluate(() => STT_THEME.set('system'));
       await page.click('#mapCancel');
       await page.waitForFunction(() => document.getElementById('mapping').hidden);
     }

@@ -37,6 +37,12 @@ Every change is read again at once. Choose *Use this reading* to save it as a pr
 with the same layout is read that way automatically. Profiles and learned party-name shapes stay in this
 browser. They can be exported and imported as JSON.
 
+## Theme
+
+The page follows the system's light or dark setting. The button at the right of the header cycles System →
+Light → Dark; a choice other than System is saved in this browser (`localStorage`). Every colour is a CSS token
+in `css/app.css`, with a light and a dark set, and both meet WCAG AA contrast (checked by the browser tests).
+
 ## Speed
 
 pdf.js and the reader run in a Web Worker (`js/app/read-worker.js`), started when the page loads. So the page

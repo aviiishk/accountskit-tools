@@ -1,12 +1,13 @@
 // The review and export screens in headless Chrome (step 8): upload → review → export for PDF, XLSX and CSV with
 // the two-step downloads and the instructions; the steps, the balance badge, the virtual grid on 3,000 rows, the
-// keyboard (arrows, Enter, Esc, Ctrl+Z), the password prompt, the light theme with local fonts, and no request
-// leaving the page's own server. Synthetic statements only.
+// keyboard (arrows, Enter, Esc, Ctrl+Z), the password prompt, the light and dark themes (AA contrast in both)
+// with local fonts, and no request leaving the page's own server. Synthetic statements only.
 const fs = require('fs');
 const path = require('path');
 const { t } = require('./lib/check');
 const { launch, CAPTURE } = require('./lib/browser');
 const { serve } = require('./lib/server');
+const { contrastIn } = require('./lib/contrast');
 
 const ROOT = path.join(__dirname, '..');
 const SYN = path.join(__dirname, 'synthetic');
@@ -42,7 +43,29 @@ module.exports = async function run() {
     await page.reload({ waitUntil: 'load' });
 
     t.section('UI: theme and privacy');
-    t.ok('one light theme (no dark-mode switch)', !(await page.$('#themeToggle')) && await page.evaluate(() => getComputedStyle(document.body).backgroundColor === 'rgb(248, 250, 252)'));
+    // (before Part 6 this checked "one light theme (no dark-mode switch)"; the spec now asks for the switch)
+    const theme = () => page.evaluate(() => ({ t: document.documentElement.dataset.theme, bg: getComputedStyle(document.body).backgroundColor, pref: document.getElementById('themeToggle').dataset.pref, saved: localStorage.getItem('stt-theme') }));
+    await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }]);
+    await page.reload({ waitUntil: 'load' });
+    t.ok('theme: System by default, light when the system is light', (await theme()).t === 'light' && (await theme()).pref === 'system' && (await theme()).bg === 'rgb(248, 250, 252)', JSON.stringify(await theme()));
+    await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }]);
+    await sleep(50);
+    t.ok('theme: System follows the system to dark, live', (await theme()).t === 'dark' && (await theme()).bg !== 'rgb(248, 250, 252)', JSON.stringify(await theme()));
+    await page.click('#themeToggle');
+    t.ok('theme: the toggle goes to Light (saved), whatever the system says', (await theme()).t === 'light' && (await theme()).saved === 'light' && /Light/.test(await page.$eval('#themeToggle', e => e.getAttribute('aria-label'))));
+    await page.click('#themeToggle');
+    t.ok('theme: then Dark (saved)', (await theme()).t === 'dark' && (await theme()).saved === 'dark');
+    await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }]);
+    await page.reload({ waitUntil: 'load' });
+    t.ok('theme: the choice survives a reload', (await theme()).t === 'dark' && (await theme()).pref === 'dark');
+    await page.click('#themeToggle');
+    t.ok('theme: then back to System (nothing saved)', (await theme()).t === 'light' && (await theme()).pref === 'system' && (await theme()).saved === null);
+    t.ok('theme: every colour in the stylesheet is a token', await page.evaluate(async () => {
+      const css = await (await fetch('css/app.css')).text();
+      // (colours are allowed only inside the :root token blocks)
+      const body = css.replace(/:root(\[data-theme=dark\])?\{[^}]*\}/g, '');
+      return !/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i.test(body.replace(/url\("data:[^"]*"\)/g, ''));
+    }));
     t.ok('the header says it all runs here', /entirely in this browser/i.test(await page.$eval('.top', e => e.textContent)));
     await page.evaluate(() => document.fonts.ready);
     t.ok('Inter is served from lib/inter', await page.evaluate(() => [...document.fonts].some(f => /Inter/.test(f.family) && f.status === 'loaded')));
@@ -146,27 +169,32 @@ module.exports = async function run() {
       t.eq('the right password opens it', await rowCount(), pw.rows.length);
     }
 
-    // WCAG AA: every visible text against the background behind it (4.5:1, or 3:1 for large text)
-    t.section('UI: contrast (AA)');
+    // WCAG AA in both themes: the review screen with its row states (a mismatch, a selection) and every badge
+    // colour shown, and the upload screen
+    t.section('UI: contrast (AA), light and dark');
     await upload(path.join(SYN, 'hdfc.pdf'));
-    const low = await page.evaluate(() => {
-      const rgb = s => (s.match(/[\d.]+/g) || []).map(Number);
-      const lum = ([r, g, b]) => { const f = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
-      const bgOf = el => { for (let e = el; e; e = e.parentElement) { const c = rgb(getComputedStyle(e).backgroundColor); if (c.length >= 3 && (c.length < 4 || c[3] > 0.5)) return c; } return [255, 255, 255]; };
-      const out = [];
-      for (const el of document.querySelectorAll('body *')) {
-        if (!el.offsetParent || el.closest('[hidden],#mapping,dialog,#toast') || el.disabled) continue;
-        const own = [...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim());
-        const cs = getComputedStyle(el);
-        if (!own || cs.visibility === 'hidden' || +cs.opacity < 1 || parseFloat(cs.fontSize) === 0) continue;
-        const fg = rgb(cs.color), bg = bgOf(el);
-        const a = lum(fg) + 0.05, b = lum(bg) + 0.05, ratio = Math.max(a, b) / Math.min(a, b);
-        const px = parseFloat(cs.fontSize), large = px >= 24 || (px >= 18.66 && +cs.fontWeight >= 700);
-        if (ratio < (large ? 3 : 4.5)) out.push(`${el.tagName.toLowerCase()}.${el.className} "${el.textContent.trim().slice(0, 30)}" ${ratio.toFixed(2)}`);
-      }
-      return [...new Set(out)].slice(0, 10);
+    const states = () => page.evaluate(() => {
+      const rows = document.querySelectorAll('#tb tr');
+      if (rows[0]) rows[0].classList.add('mis'); if (rows[1]) rows[1].classList.add('sel');
+      const b = document.getElementById('balBadge'), strip = b.parentElement;
+      for (const c of ['amber', 'red']) { if (strip.querySelector('.sw-' + c)) continue; const x = b.cloneNode(true); x.id = ''; x.className = b.className.replace(/\b(green|amber|red)\b/g, '') + ' ' + c + ' sw-' + c; x.textContent = c === 'amber' ? '3 rows need a look' : 'Does not balance'; strip.appendChild(x); }
     });
-    t.eq('no text under AA contrast on the review screen', low, []);
+    for (const th of ['light', 'dark']) {
+      await page.evaluate(v => STT_THEME.set(v), th);
+      await states();
+      await sleep(400); // (colours ease over 0.15 s)
+      t.eq(`${th}: no text under AA contrast on the review screen (row states and badges included)`, await page.evaluate(contrastIn, '#mapping'), []);
+      await page.screenshot({ path: path.join(SHOTS, `review-${th}.png`), fullPage: false });
+    }
+    await page.evaluate(() => { document.querySelectorAll('[class*="sw-"]').forEach(x => x.remove()); document.querySelectorAll('#tb tr.mis,#tb tr.sel').forEach(x => x.classList.remove('mis', 'sel')); });
+    await page.evaluate(() => scrollTo(0, 0)); await page.click('#back'); await sleep(100);
+    for (const th of ['light', 'dark']) {
+      await page.evaluate(v => STT_THEME.set(v), th);
+      await sleep(400);
+      t.eq(`${th}: no text under AA contrast on the upload screen`, await page.evaluate(contrastIn, '#mapping'), []);
+      await page.screenshot({ path: path.join(SHOTS, `upload-${th}.png`), fullPage: false });
+    }
+    await page.evaluate(() => STT_THEME.set('system'));
 
     t.eq('no page errors', errors, []);
     t.eq('no request leaves the page (fonts and libraries are local)', outside, []);
