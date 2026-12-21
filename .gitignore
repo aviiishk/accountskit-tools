@@ -1,0 +1,7 @@
+# Real bank statements and screenshots with account data - never commit
+*.pdf
+statement-to-tally/tests/ui-screenshots/
+node_modules/
+.DS_Store
+Thumbs.db
+statement-to-tally/tests/run-pdf-checks.js
