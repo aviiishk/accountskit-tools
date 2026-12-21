@@ -3,17 +3,15 @@
 const fs = require('fs');
 const path = require('path');
 
-const REAL = {
-  federal: 'real-statement-1.pdf',
-  kotak: 'real-statement-2.pdf',
-  canara: 'real-statement-3.pdf',
-  kotakYear: 'real-statement-4.pdf',
-  icici: 'real-statement-5.pdf'
-};
+// The statements' file names live in tests/real/files.json (git-ignored too: names can hold account digits):
+// { "<key>": "<file name in tests/real>" }.
+const KEYS = ['federal', 'kotak', 'canara', 'kotakYear', 'icici'];
 const TESTS = path.join(__dirname, '..');
 const REAL_DIR = path.join(TESTS, 'real');
+const FILES = (() => { try { return JSON.parse(fs.readFileSync(path.join(REAL_DIR, 'files.json'), 'utf8')); } catch (e) { return {}; } })();
+const REAL = Object.fromEntries(KEYS.map(k => [k, FILES[k] || '']));
 const realPath = key => path.join(REAL_DIR, REAL[key]);
-const haveReal = key => fs.existsSync(realPath(key));
+const haveReal = key => !!REAL[key] && fs.existsSync(realPath(key));
 
 // tests/real/expectations.json (git-ignored): { "<key>": { rows, opening, closing, ... } }
 function expectations() {
