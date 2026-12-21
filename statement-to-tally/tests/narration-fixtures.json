@@ -98,6 +98,15 @@
     {"bank":"ICICI","source":"observed","narration":"GIB/001122334455/EPFO /1122334455667","expect":"Epfo"},
     {"bank":"ICICI","source":"observed","narration":"1111222233334444:004201:SANJAY MEHRA","expect":"Sanjay Mehra"},
     {"bank":"ICICI","source":"observed","narration":"NEFT:IN11122233344499/Kotak Mahi/ANIL KAPOOR","expect":"Anil Kapoor"},
-    {"bank":"ICICI","source":"observed","narration":"CLG/SUNRISE ENTERPRISES/KMB","expect":"Sunrise Enterprises"}
+    {"bank":"ICICI","source":"observed","narration":"CLG/SUNRISE ENTERPRISES/KMB","expect":"Sunrise Enterprises"},
+    {"bank":"BoB","source":"observed","narration":"NACHMU-MUMBAI/ ACHCR/ACME POWER LIMITE/1234567890/110000000001","expect":"Acme Power Limite"},
+    {"bank":"BoB","source":"observed","narration":"NACHMU-MUMBAI/ ACHCR/ZENITH FIN DIV 24062026/5555544444/110000000002","expect":"Zenith Fin Div"},
+    {"bank":"BoB","source":"observed","narration":"SWEEP SWEEP TRANSFER TO [11112222333344]","expect":"@Fixed Deposit"},
+    {"bank":"BoB","source":"observed","narration":"Repayment Repayment credit [11112222333355]","expect":"@Fixed Deposit"},
+    {"bank":"BoB","source":"observed","narration":"11112222333366 11112222333366 : Closure Proceeds","expect":"@Fixed Deposit"},
+    {"bank":"BoB","source":"observed","narration":":Int.Pd:01-02- 11112222339999:Int.Pd:01-02-2026 to 30-04-2026","expect":"@Interest Received"},
+    {"bank":"BoB","source":"observed","narration":"BY CASH BY CASH","expect":"@Cash"},
+    {"bank":"BoB","source":"observed","narration":"RTGS-HDFCR5202 RTGS-HDFCR52026071800000001-SUNRISEMETALSPVTLTD","expect":"Sunrisemetalspvtltd"},
+    {"bank":"BoB","source":"observed","narration":"SOMEPLACE-CITY BY INST 123456 - MICR CLG (CTS)","expect":""}
   ]
 }

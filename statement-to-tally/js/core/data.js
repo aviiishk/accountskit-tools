@@ -529,6 +529,16 @@
   }
  },
  "shapes": {
+  "offers": [
+   {
+    "note": "ACH credits of dividends: offered as one Dividend ledger (the rows keep their company otherwise)",
+    "re": "\\bACHCR\\/.*?(?:\\bDIV\\b|FNLDIV|INTDIV|\\dDIV|DIVIDEND)",
+    "flags": "i",
+    "ledger": "Dividend",
+    "group": "Indirect Incomes",
+    "what": "look like dividends"
+   }
+  ],
   "first": [
    {
     "note": "Federal: FT IMPS/IFO/ref (outward IMPS, no name)",
@@ -595,6 +605,18 @@
     "re": "^(?:PCD|PCI|POS)[\\/\\-]\\d+[\\/\\-]([^\\/]+)(?:\\/|$)",
     "flags": "i",
     "take": "clean"
+   },
+   {
+    "note": "ACH credit (dividends, interest): NACHMU-CITY/ ACHCR/COMPANY/ref/ref",
+    "re": "\\bACH(?:CR|DR)\\/([^\\/]+)\\/",
+    "flags": "i",
+    "take": "title"
+   },
+   {
+    "note": "RTGS-UTR-NAME (the UTR glued to the name by a dash)",
+    "re": "\\bRTGS-[A-Z0-9]*\\d[A-Z0-9]*-([A-Za-z][A-Za-z .&]{2,})",
+    "flags": "i",
+    "take": "title"
    },
    {
     "note": "NACH-DR-NAME",
@@ -730,7 +752,10 @@
    "closing bal",
    "balance c/f",
    "carried forward",
-   "c/f"
+   "c/f",
+   "clrbal",
+   "clr bal",
+   "cleared balance"
   ],
   "total": [
    "total",

@@ -63,6 +63,11 @@ module.exports = async function run(report = []) {
       for (const f of Object.keys(c).filter(f => f !== 'i' && f !== 'party')) t.eq(`row ${c.i}: ${f}`, r[f], c[f]);
       if (c.party != null) t.eq(`row ${c.i}: party`, key(P.partyFrom(r.narration || '')), key(c.party));
     }
+    for (const c of e.rowNarrationStarts || []) t.ok(`row ${c.i}: narration starts "${c.text}"`, String((rows[c.i - 1] || {}).narration || '').startsWith(c.text));
+    for (const s of e.narrationContains || []) t.ok(`a narration holds "${s}"`, rows.some(r => r.narration.includes(s)));
+    if (e.checks) t.eq('printed page totals and grand total verified', res.checks, e.checks);
+    if (e.period) t.eq('statement period', res.meta.period, e.period);
+    if (e.holder) t.ok('holder has no leading colon', !/^[:\s]/.test(res.meta.holder || ''));
     if (e.accountEnds) t.ok('account number ends ' + e.accountEnds, String(res.meta.account || '').endsWith(e.accountEnds), String(res.meta.account || '').slice(-4));
     if (e.holderNot) t.ok('holder is not the cut-off label', !!res.meta.holder && res.meta.holder !== e.holderNot);
     // Row by row against the reader before the universal reader.

@@ -5,7 +5,7 @@ const path = require('path');
 
 // The statements' file names live in tests/real/files.json (git-ignored too: names can hold account digits):
 // { "<key>": "<file name in tests/real>" }.
-const KEYS = ['federal', 'kotak', 'canara', 'kotakYear', 'icici'];
+const KEYS = ['federal', 'kotak', 'canara', 'kotakYear', 'icici', 'bob'];
 const TESTS = path.join(__dirname, '..');
 const REAL_DIR = path.join(TESTS, 'real');
 const FILES = (() => { try { return JSON.parse(fs.readFileSync(path.join(REAL_DIR, 'files.json'), 'utf8')); } catch (e) { return {}; } })();

@@ -19,7 +19,7 @@
     ['TDS', ['TDS', 'TAX DEDUCTION']],
     ['Cashback Received', ['CASHBACK']],
     ['Insurance Premium', ['PMSBY', 'PMJJBY']],
-    ['Fixed Deposit', ['SWEEP TRF', 'SWEEP TFR', 'TERM OF FD', 'TDR', 'E TDR', 'E STDR', 'STDR', 'FD BOOKING', 'FD CLOSURE']],
+    ['Fixed Deposit', ['SWEEP TRF', 'SWEEP TFR', 'SWEEP TRANSFER', 'REPAYMENT CREDIT', 'CLOSURE PROCEEDS', 'TERM OF FD', 'TDR', 'E TDR', 'E STDR', 'STDR', 'FD BOOKING', 'FD CLOSURE']],
     ['Loan Account', ['LOAN RECOVERY', 'LOAN COLL', 'LOAN DISBURSEMENT']],
     ['Cash', ['ATM', 'NFS', 'NWD', 'CASH WDL', 'CCWD', 'ATW', 'CASH DEP', 'CASH DEPOSIT', 'BY CASH', 'SELF']]
   ];

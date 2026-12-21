@@ -1,5 +1,8 @@
 {
   "_readme": "Party-name shapes (Stage J): known narration layouts, as data. Each shape is a regular expression whose group 1 is the party. They are hints tried in order; when none fits, the general segment reader decides. 'take' says what is done with the capture: 'exact' keeps it as printed (and a match is final, even when empty), 'clean' cleans it, 'title' cleans it, cuts it at a long number and title-cases it, 'vpa' turns a VPA handle into a name, 'none' means the layout carries no name (Suspense). 'first' shapes are tried before the segment reader, 'last' shapes after it.",
+  "offers": [
+    { "note": "ACH credits of dividends: offered as one Dividend ledger (the rows keep their company otherwise)", "re": "\\bACHCR\\/.*?(?:\\bDIV\\b|FNLDIV|INTDIV|\\dDIV|DIVIDEND)", "flags": "i", "ledger": "Dividend", "group": "Indirect Incomes", "what": "look like dividends" }
+  ],
   "first": [
     { "note": "Federal: FT IMPS/IFO/ref (outward IMPS, no name)", "re": "^(?:FT\\s+)?IMPS\\/IFO\\/", "flags": "i", "take": "none" },
     { "note": "Federal: FT IMPS/IFI/ref/NAME/remark", "re": "^(?:FT\\s+)?IMPS\\/IFI\\/\\d+\\/([^\\/]+)", "flags": "i", "take": "exact" },
@@ -12,6 +15,8 @@
     { "note": "Recd:IMPS/123/NAME/...", "re": "IMPS[\\/\\-]\\d+[\\/\\-]([^\\/]+)\\/", "flags": "i", "take": "clean" },
     { "note": "MB: SENT TO NAME", "re": "^(?:MB|IB|NB)\\s*:\\s*(?:RECEIVED FROM|SENT TO|PAID TO|TRANSFER TO|TRANSFER FROM)\\s+(.+)$", "flags": "i", "take": "clean" },
     { "note": "card spends PCD/ref/MERCHANT", "re": "^(?:PCD|PCI|POS)[\\/\\-]\\d+[\\/\\-]([^\\/]+)(?:\\/|$)", "flags": "i", "take": "clean" },
+    { "note": "ACH credit (dividends, interest): NACHMU-CITY/ ACHCR/COMPANY/ref/ref", "re": "\\bACH(?:CR|DR)\\/([^\\/]+)\\/", "flags": "i", "take": "title" },
+    { "note": "RTGS-UTR-NAME (the UTR glued to the name by a dash)", "re": "\\bRTGS-[A-Z0-9]*\\d[A-Z0-9]*-([A-Za-z][A-Za-z .&]{2,})", "flags": "i", "take": "title" },
     { "note": "NACH-DR-NAME", "re": "^NACH[-\\/](?:\\d+[-\\/])?(?:DR|CR)[-\\/]([^-\\/]+)", "flags": "i", "take": "clean" },
     { "note": "NEFT ref NAME", "re": "^(?:NEFT|RTGS|IMPS)[\\/\\- ]+(?:[A-Z0-9]*\\d[A-Z0-9]*[\\/\\- ]+)?([A-Za-z][A-Za-z .&]{2,})", "flags": "i", "take": "clean" },
     { "note": "BY TRANSFER-NAME", "re": "^(?:BY TRANSFER|TO TRANSFER|TRANSFER (?:FROM|TO))[\\/\\- :]+([A-Za-z][A-Za-z .&]{2,})", "flags": "i", "take": "clean" }

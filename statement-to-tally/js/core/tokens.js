@@ -27,7 +27,10 @@
   const TIME = /(?:\s*[T ]\s*|\s+)(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?\s*(am|pm)?$/i;
   const DAYS = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
   const leap = y => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
-  const fullYear = y => (y < 100 ? y + (y < 80 ? 2000 : 1900) : y);
+  // A two-digit year is in the latest century that does not put it more than a year past today ("25" → 2025,
+  // "98" → 1998): a statement is never dated in the future.
+  const THIS_YEAR = new Date().getFullYear();
+  const fullYear = y => (y < 100 ? (2000 + y <= THIS_YEAR + 1 ? 2000 + y : 1900 + y) : y);
 
   // Date parts, not yet ordered: { a, b, y, fixed } where fixed means the order is known (named month or ISO):
   // then a is the day and b the month. Otherwise a/b are the first and second numbers ("02/09/2026").
@@ -100,7 +103,9 @@
   //   text       anything else
   function typeOf(text) {
     const t = typingText(text);
-    if (!t || /^[-_.*=~]+$/.test(t)) return { k: 'blank' };
+    if (!t || /^[-_.*=~]+$/.test(t)) return { k: 'blank', sep: t.length >= 3 || undefined };
+    // a rule: eight or more characters, at least 80 % one repeated character ("-------+------", "=====")
+    if (t.length >= 8 && !/\s/.test(t)) { const m = t.match(/[-_.*=~]/g); if (m) { const top = Math.max(...[...new Set(m)].map(c => m.filter(x => x === c).length)); if (top >= 0.8 * t.length) return { k: 'blank', sep: true }; } }
     const d = dateParts(t);
     if (d && (resolveDate(d, 'dmy') || resolveDate(d, 'mdy'))) return { k: 'date', d };
     if (TIME_ONLY.test(t)) return { k: 'time' };
@@ -129,10 +134,11 @@
   // ---------- Stage A: sources → tokens ----------
   // pdf.js items {x0,x1,y,h,str}. An item holding a whole row ("01/04/2026   UPI/…   500.00") is split at runs of
   // 3+ spaces, each part placed in proportion to its characters.
-  function fromItems(items, page, src = 'pdf') {
+  function pieces(items, page, src) {
     const out = [];
     for (const it of items) {
       const str = String(it.str == null ? '' : it.str);
+      // (a whitespace item carries no text, and its width is often wrong: it never decides a gap)
       if (!str.trim()) continue;
       const w = (it.x1 - it.x0) / Math.max(1, str.length);
       const re = /\S+(?:\s{1,2}\S+)*/g;
@@ -141,6 +147,57 @@
         out.push({ page, x0: it.x0 + m.index * w, x1: it.x0 + (m.index + m[0].length) * w, y: it.y, h: it.h || 8, text: norm(m[0]), src });
       }
     }
+    return out;
+  }
+  // The character pitch of a page: the median width per character of its text pieces, and how much it varies
+  // (a monospace "text report" printed from a web page or an accounting program varies by well under 3 %).
+  function pitchOf(ps) {
+    const w = ps.filter(p => p.text.length >= 1 && p.x1 > p.x0).map(p => (p.x1 - p.x0) / p.text.length).sort((a, b) => a - b);
+    if (!w.length) return { pitch: 0, mono: false };
+    const pitch = w[w.length >> 1];
+    const q = f => w[Math.min(w.length - 1, Math.floor(w.length * f))];
+    // the middle 80 % of pieces within 3 % of the pitch
+    const mono = w.length >= 20 && (q(0.9) - q(0.1)) / pitch < 0.03;
+    return { pitch, mono };
+  }
+  // Words from pdf.js items (Stage A.1). Some PDFs give fragments, not words: a date "01-04-25" as five touching
+  // items "01" "-" "04" "-" "25". Per line, left to right, a piece that touches the one before it (gap ≤ 0.25 pitch)
+  // continues its word. A gap of about a space (≤ SPACE pitch) may be between two words of a phrase or between two
+  // columns of a text report (whose columns can be one space apart): Stage A cannot tell, so such words stay
+  // separate tokens and the columns (Stage D) decide; inside one cell they are joined with a space (see wordGlue).
+  // A piece drawn twice at (almost) the same place (bold by overprinting) counts once. On a monospace page every
+  // token also gets its character column (cc) and the page's pitch.
+  const TOUCH = 0.25, SPACE = 1.6;
+  function fromItems(items, page, src = 'pdf') {
+    const ps = pieces(items, page, src);
+    if (src !== 'pdf' || ps.length < 2) return ps;
+    const { pitch, mono } = pitchOf(ps);
+    if (!pitch) return ps;
+    // lines: baselines within max(1.5, 0.35·h), as Stage C groups them
+    const byY = ps.slice().sort((a, b) => b.y - a.y || a.x0 - b.x0);
+    const lines = [];
+    for (const t of byY) {
+      const l = lines[lines.length - 1];
+      if (l && Math.abs(l.y - t.y) <= Math.max(1.5, 0.35 * Math.max(t.h, l.h))) l.items.push(t); else lines.push({ y: t.y, h: t.h, items: [t] });
+    }
+    const out = [];
+    const x0 = Math.min(...ps.map(p => p.x0));
+    for (const l of lines) {
+      const row = l.items.sort((a, b) => a.x0 - b.x0 || a.x1 - b.x1);
+      let cur = null;
+      for (const t of row) {
+        if (cur) {
+          // overprint: the same text again at about the same place
+          if (t.text === cur.lastText && Math.abs(t.x0 - cur.lastX0) < 0.5 * pitch) continue;
+          const gap = t.x0 - cur.x1;
+          if (gap <= TOUCH * pitch && gap > -0.5 * pitch) { cur.text += t.text; cur.x1 = Math.max(cur.x1, t.x1); cur.lastText = t.text; cur.lastX0 = t.x0; continue; }
+          out.push(cur);
+        }
+        cur = Object.assign({}, t, { lastText: t.text, lastX0: t.x0 });
+      }
+      if (cur) out.push(cur);
+    }
+    for (const t of out) { delete t.lastText; delete t.lastX0; t.text = norm(t.text); t.pitch = pitch; if (mono) t.cc = Math.round((t.x0 - x0) / pitch); }
     return out;
   }
   // tesseract.js words {text, bbox} in image pixels → items (see pdf-lines.itemsFromOcrWords), merged into phrases
@@ -281,5 +338,5 @@
     return { order: 'dmy', ambiguous: true };
   }
 
-  return { typingText, dateParts, resolveDate, amountOf, typeOf, typeCell, typeTokens, glueLine, decideDateOrder, monthOf, fromItems, fromOcrItems, fromGrid, DATA_KINDS, isNumberKind, PARTIAL_DATE, TIME_ONLY, CELL_W, ROW_H };
+  return { TOUCH, SPACE, pitchOf, typingText, dateParts, resolveDate, amountOf, typeOf, typeCell, typeTokens, glueLine, decideDateOrder, monthOf, fromItems, fromOcrItems, fromGrid, DATA_KINDS, isNumberKind, PARTIAL_DATE, TIME_ONLY, CELL_W, ROW_H };
 });

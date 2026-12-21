@@ -357,3 +357,4 @@ body.mapping-open #drop,body.mapping-open #banks,body.mapping-open #review{displ
 .perf-panel{position:fixed;right:12px;bottom:12px;z-index:50;margin:0;padding:10px 12px;font:12px/1.5 ui-monospace,Consolas,monospace;background:var(--card,#fff);color:var(--ink,#0f172a);border:1px solid var(--line);border-radius:8px;box-shadow:0 4px 16px rgba(15,23,42,.12);white-space:pre}
 .prog-row{display:flex;align-items:center;gap:12px;width:100%;max-width:400px}
 .prog-row .prog{flex:1}
+.offer{font-size:13px;background:var(--tint,#eef4ff);border-radius:8px;padding:8px 10px;margin:0 0 10px;line-height:1.5}

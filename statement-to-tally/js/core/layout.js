@@ -89,6 +89,44 @@
     }
   }
 
+  // Furniture at any height: several printed pages set on one PDF page (or a letterhead printed again mid-page)
+  // repeat the same block of lines wherever the printed page breaks. Four consecutive lines with no
+  // transaction and no amount (separator rules count, three of them with text), whose text with its small
+  // numbers masked comes back as the same four lines elsewhere in the document, are furniture. A lone repeated line ("SWEEP
+  // TRANSFER TO [#]", "BY CASH") or a row's wrapped narration ("MIDDLE" / "END" / the next row's first line) is
+  // no furniture; a block of four is the signal.
+  const BLOCK = 4;
+  // (printed again word for word but for small numbers, a page number or a time: a wrapped narration's lines
+  // carry a reference of many digits that differs on every row)
+  const LINE_KEY = l => l.text.replace(/(?<!\d)\d{1,3}(?!\d)/g, '#').toLowerCase();
+  function markBlocks(pages) {
+    const all = pages.flatMap(p => p.lines);
+    const quiet = l => !l.txn && !l.furniture && !l.tokens.some(t => t.k === 'amount' || t.k === 'drcr') && l.text;
+    const runs = [];
+    let run = [];
+    for (let i = 0; i <= all.length; i++) {
+      const l = all[i];
+      if (l && quiet(l) && (!run.length || run[run.length - 1].page === l.page)) { run.push(l); continue; }
+      if (run.length >= BLOCK) runs.push(run);
+      run = l && quiet(l) ? [l] : [];
+    }
+    const seen = new Map();
+    for (const r of runs) for (let i = 0; i + BLOCK <= r.length; i++) {
+      const w = r.slice(i, i + BLOCK);
+      // (separator rules alone are no block of text)
+      if (w.filter(l => l.tokens.some(t => t.k !== 'blank')).length < BLOCK - 1) continue;
+      const key = w.map(LINE_KEY).join('\n');
+      if (!seen.has(key)) seen.set(key, []);
+      seen.get(key).push(w);
+    }
+    let n = 0;
+    for (const ws of seen.values()) {
+      if (ws.length < 2) continue;
+      for (const w of ws) for (const l of w) if (!l.furniture) { l.furniture = true; l.block = true; n++; }
+    }
+    return n;
+  }
+
   // ---------- Stage D: columns from geometry ----------
   // Interval components: tokens sorted by left edge; a new component starts where a token begins right of
   // everything so far. Right-aligned numbers all share the right edge, left-aligned dates and text the left one,
@@ -144,8 +182,27 @@
     const lines = tableLines(pages);
     const toks = [];
     lines.forEach(l => l.tokens.forEach(t => { t.line = l; if (t.k !== 'blank') toks.push(t); }));
-    const data = components(toks.filter(t => K.DATA_KINDS.has(t.k)));
-    let text = components(toks.filter(t => t.k === 'text' || t.k === 'id'));
+    // A date or a whole number set one space after a word, on a line with no amount, is part of that phrase
+    // ("…01-02-2025 to 30-04-2025" in a narration's second line): text, not column evidence. A space is at most
+    // SPACE character pitches (js/core/tokens.js).
+    const phrase = new Set();
+    // where each token's phrase starts (tokens a space apart continue a phrase)
+    const start = new Map();
+    for (const l of lines) l.tokens.forEach((t, i) => {
+      const a = l.tokens[i - 1];
+      if (a && t.src !== 'cell' && t.x0 - a.x1 <= K.SPACE * (t.pitch || t.h * 0.5)) start.set(t, start.get(a) ?? a.x0);
+    });
+    for (const l of lines) {
+      if (l.tokens.some(t => t.k === 'amount' || t.src === 'cell')) continue;
+      l.tokens.forEach((t, i) => {
+        const a = l.tokens[i - 1];
+        if (!a || (t.k !== 'date' && t.k !== 'int') || !(a.k === 'text' || a.k === 'id' || phrase.has(a))) return;
+        const pitch = t.pitch || t.h * 0.5;
+        if (t.x0 - a.x1 <= K.SPACE * pitch) phrase.add(t);
+      });
+    }
+    const data = components(toks.filter(t => K.DATA_KINDS.has(t.k) && !phrase.has(t)));
+    let text = components(toks.filter(t => t.k === 'text' || t.k === 'id' || phrase.has(t)));
     // Reconcile overlapping data and text components. Numbers or dates inside wide text (a digit-only or time
     // line of a narration) are text; a stray label inside a numeric column (an "Opening Balance" caption) is
     // dropped when the numbers have more support.
@@ -157,8 +214,14 @@
       const big = over.reduce((a, b) => (b.support > a.support ? b : a));
       // only the text lines that reach into the data column count against it (a long narration overflowing into
       // the value-date column is one line, not the whole narration column)
-      const inside = new Set(over.flatMap(x => x.tokens.filter(t => overlap(t, d) > 0).map(t => t.line))).size;
-      if (strongSupport(d) >= 2 && (strongSupport(d) >= big.support * 0.5 || strongSupport(d) >= inside * 2)) {
+      // (a narration's second line running in from the left across the figures' columns, on a line with no
+      // amount of its own, is overflow: it does not contest a column the rows' own lines set up)
+      const overflow = t => (start.get(t) ?? t.x0) < d.x0 - t.h * 0.5 && !t.line.tokens.some(o => o.k === 'amount');
+      const inside = new Set(over.flatMap(x => x.tokens.filter(t => overlap(t, d) > 0 && !overflow(t)).map(t => t.line))).size;
+      // a column of whole numbers on the rows' own lines (a cheque number), set flush and crossed by no row's
+      // text, is a column of its own however much overflow runs across it
+      const rowsOnly = d.tokens.every(t => t.line.txn) && d.support >= 3 && !inside && Math.max(...d.tokens.map(t => t.x1)) - Math.min(...d.tokens.map(t => t.x1)) <= d.tokens[0].h * 0.5;
+      if (rowsOnly || (strongSupport(d) >= 2 && (strongSupport(d) >= big.support * 0.5 || strongSupport(d) >= inside * 2))) {
         // the data column wins: text inside it that is weaker goes; stronger text keeps the tokens that lie mostly
         // outside it and is clipped to outside it
         for (const x of over) {
@@ -166,7 +229,9 @@
           x.tokens = x.tokens.filter(t => overlap(t, d) <= (t.x1 - t.x0) / 2);
           if (!x.tokens.length) { text = text.filter(y => y !== x); continue; }
           const outside = x.tokens.filter(t => overlap(t, d) <= 0);
-          const xs = outside.length ? outside : x.tokens;
+          // (overflow running across the data column does not widen the text column)
+          const core = outside.filter(t => !overflow(t) || t.x1 <= d.x0);
+          const xs = core.length ? core : outside.length ? outside : x.tokens;
           x.x0 = Math.min(...xs.map(t => t.x0)); x.x1 = Math.max(...xs.map(t => t.x1));
         }
         keepData.push(d);
@@ -223,10 +288,29 @@
   //   "1,33,12," + "212.36"; "01-NOV-" + "2026"; "02/09/" + "2026" — also from the bottom of one page to the top of
   //   the next. The fragment token is removed; the joined token keeps the first part's place.
   const retext = l => { l.text = norm(l.tokens.map(t => t.text).join(' ')); l.sig = l.text.toLowerCase().replace(/\d/g, '#').replace(/[^a-z#]+/g, ' ').trim(); };
+  // Every token's column. On a line with no amount, date or Dr/Cr (a narration's second line), a phrase that
+  // starts in a text column stays in it however far it runs: each token set within a space (SPACE pitches) of
+  // the one before it continues that token's column ("ACHCR/USL INT DIV 230781/6406…" over the cheque and
+  // withdrawal columns is narration).
+  function assignColumns(lines, cols) {
+    const byId = new Map(cols.map(c => [c.id, c]));
+    for (const l of lines) {
+      for (const t of l.tokens) { t.line = l; const c = columnOf(t, cols); t.col = c ? c.id : -1; }
+      // (a spreadsheet's cells are its columns already)
+      if ((cols.length && cols[0].drawn) || l.tokens.some(t => t.src === 'cell')) continue;
+      if (l.tokens.some(t => t.k === 'amount')) continue;
+      l.tokens.forEach((t, i) => {
+        const a = l.tokens[i - 1];
+        if (!a || a.col < 0 || t.k === 'blank' || byId.get(a.col).kind !== 'text' || (t.k === 'date' && a.k === 'date')) return;
+        if (t.x0 - a.x1 <= K.SPACE * (t.pitch || t.h * 0.5)) t.col = a.col;
+      });
+    }
+  }
   function repairFragments(pages, cols) {
     const all = pages.flatMap(p => p.lines);
     const byCol = new Map();
-    for (const l of all) for (const t of l.tokens) { t.line = l; const c = columnOf(t, cols); t.col = c ? c.id : -1; if (c) { if (!byCol.has(c.id)) byCol.set(c.id, []); byCol.get(c.id).push(t); } }
+    assignColumns(all, cols);
+    for (const l of all) for (const t of l.tokens) if (t.col >= 0) { if (!byCol.has(t.col)) byCol.set(t.col, []); byCol.get(t.col).push(t); }
     // the fragment is the only number of its column on its line (other columns may hold anything: in a bottom- or
     // centre-aligned row the fragment shares the line with the row's date and balance)
     const alone = (u, kinds) => u.line.tokens.every(o => o === u || o.k === 'blank' || o.col !== u.col || !kinds.has(o.k));
@@ -370,7 +454,9 @@
     if (l.tokens.some(t => t.k === 'date' || t.k === 'amount')) return false;
     if (!l.tokens.some(t => /[A-Za-z#]/.test(t.text))) return /^[)\s.]+$/.test(l.text) && stacked;
     // (a merged spreadsheet cell over two columns is a label for both: "Amount" over Withdrawal | Deposit)
-    const spans = l.tokens.map(t => t.merged ? 1 : cols.filter(c => overlap(t, c) > 0).length);
+    // (a word reaching a little into the next column, under a third of it, is over one: "CHQ.NO." set left of
+    // right-aligned cheque numbers)
+    const spans = l.tokens.map(t => t.merged ? 1 : cols.filter(c => { const o = overlap(t, c); return o > 0 && (o >= 0.3 * (t.x1 - t.x0) || o >= c.x1 - c.x0 - 1e-6); }).length);
     if (spans.some(n => n > 1)) return false;
     // a header names columns: at least two of its tokens sit over columns (or, stacked, one part of a label)
     const over = l.tokens.filter(t => headerColumn(t, cols)).length;
@@ -404,14 +490,14 @@
     if (!cached) { cached = T('B typing', () => tokensByPage.map(typePage)); TYPED.set(tokensByPage, cached); }
     const typed = cached.map(p => p.map(t => ({ ...t })));
     const pages = T('C lines', () => typed.map((toks, i) => ({ page: i + 1, lines: buildLines(toks, i + 1) })));
-    T('C furniture', () => markFurniture(pages));
+    T('C furniture', () => { markFurniture(pages); markBlocks(pages); });
     let { cols, lines: table } = T('D columns', () => findColumns(pages, opts.bounds));
     const repaired = T('D repair', () => repairFragments(pages, cols));
     if (repaired) {
       // a repaired line may now be a transaction line (a date completed across lines)
       for (const p of pages) for (const l of p.lines) { l.hasDate = l.tokens.some(t => t.k === 'date'); l.txn = l.hasDate && l.tokens.some(t => t.k === 'amount' || t.k === 'int' || t.k === 'amountPart'); }
       ({ cols, lines: table } = findColumns(pages, opts.bounds));
-      for (const p of pages) for (const l of p.lines) for (const t of l.tokens) { const c = columnOf(t, cols); t.col = c ? c.id : -1; }
+      assignColumns(pages.flatMap(p => p.lines), cols);
     }
     // a line whose only token was a fragment joined to the line above is gone
     for (const p of pages) p.lines = p.lines.filter(l => l.tokens.length);
@@ -432,5 +518,5 @@
     return { pages, lines: pages.flatMap(p => p.lines), table, cols, header, dateOrder: order.order, dateOrderAmbiguous: order.ambiguous, repaired };
   }
 
-  return { typePage, primeTyped, buildLines, markFurniture, components, findColumns, profile, share, columnOf, repairFragments, hintOf, joinStack, findHeader, analyse, words };
+  return { typePage, primeTyped, buildLines, markFurniture, markBlocks, components, findColumns, profile, share, columnOf, repairFragments, hintOf, joinStack, findHeader, analyse, words };
 });

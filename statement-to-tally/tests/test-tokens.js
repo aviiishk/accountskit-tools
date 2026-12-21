@@ -37,7 +37,14 @@ module.exports = async function run() {
   t.eq('day first', iso('02/09/2026', 'dmy'), '2026-09-02');
   t.eq('month first', iso('02/09/2026', 'mdy'), '2026-02-09');
   t.eq('named month ignores the order', iso('01-NOV-26', 'mdy'), '2026-11-01');
-  t.eq('two-digit year 79 → 2079, 80 → 1980 (rejected)', [iso('01/01/79', 'dmy'), iso('01/01/80', 'dmy')], ['2079-01-01', null]);
+  // a two-digit year is never more than a year past today (the rule changed from "below 80 is 20xx")
+  {
+    const Y = new Date().getFullYear(), yy = n => String(n % 100).padStart(2, '0');
+    t.eq('two-digit year: this year and next are 20xx', [iso(`21-04-${yy(Y)}`, 'dmy'), iso(`01/01/${yy(Y + 1)}`, 'dmy')], [`${Y}-04-21`, `${Y + 1}-01-01`]);
+    t.eq('two-digit year: two years ahead is last century (rejected before 1990)', iso(`01/01/${yy(Y + 2)}`, 'dmy'), null);
+    t.eq('two-digit year: 98 → 1998', iso('01/01/98', 'dmy'), '1998-01-01');
+    t.eq('dd-mm-yy statement dates', iso('16-02-26', 'dmy'), '2026-02-16');
+  }
   t.eq('impossible date', iso('29/02/2025', 'dmy'), null);
   const parts = l => l.map(K.dateParts);
   t.eq('order: a day over 12 decides (day first)', K.decideDateOrder(parts(['02/09/2026', '15/09/2026', '20/09/2026'])), { order: 'dmy', ambiguous: false });

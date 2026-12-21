@@ -30,7 +30,12 @@
 
   // ---------- cells ----------
   function cellsOf(l) {
-    if (!l.cells) { l.cells = {}; for (const t of l.tokens) if (t.col >= 0 && t.k !== 'blank') (l.cells[t.col] = l.cells[t.col] || []).push(t); }
+    if (!l.cells) {
+      l.cells = {};
+      // (a lone dash between two words of one cell is part of its text: "BY INST 494459 - MICR CLG")
+      const ts = l.tokens, inner = i => ts[i].text.length <= 2 && i > 0 && i < ts.length - 1 && ts[i - 1].k !== 'blank' && ts[i + 1].k !== 'blank' && ts[i - 1].col === ts[i].col && ts[i + 1].col === ts[i].col;
+      ts.forEach((t, i) => { if (t.col >= 0 && (t.k !== 'blank' || inner(i))) (l.cells[t.col] = l.cells[t.col] || []).push(t); });
+    }
     return l.cells;
   }
   const cell = (l, c) => (c == null || c < 0 ? [] : cellsOf(l)[c] || []);
@@ -271,7 +276,7 @@
       const hugs = (l, o) => ctx.kinds && ctx.kinds.get(o) === 'anchor' && (ctx.kinds.get(l) === 'balanceOnly' || ctx.kinds.get(l) === 'datedBalance') && Math.abs(l.y - o.y) <= 1.5 * Math.max(l.h, o.h) && !l.furniture;
       for (let n = 0; n < 6 && a > 0 && (ok(ls[a - 1]) || hugs(ls[a - 1], ls[a])) && ls[a - 1].y - ls[a].y <= 2.6 * Math.max(ls[a].h, ls[a - 1].h); n++) a--;
       for (let n = 0; n < 6 && b < ls.length - 1 && (ok(ls[b + 1]) || hugs(ls[b + 1], ls[b])) && ls[b].y - ls[b + 1].y <= 2.6 * Math.max(ls[b].h, ls[b + 1].h); n++) b++;
-      out.push({ page: p.page, lines: ls.slice(a, b + 1).filter(l => !l.furniture && !(ctx.header && ctx.header.lines.includes(l))) });
+      out.push({ page: p.page, all: ls, lines: ls.slice(a, b + 1).filter(l => !l.furniture && !(ctx.header && ctx.header.lines.includes(l))) });
     }
     return out;
   }
@@ -286,7 +291,9 @@
     const nextAnchor = pi => { for (let q = pi + 1; q < regs.length; q++) if (pageAnchors[q].length) return pageAnchors[q][0]; return null; };
     const give = (l, a) => { if (a) own.set(l, a); else orphans.push(l); };
     regs.forEach((reg, pi) => {
-      const ls = reg.lines;
+      // (a total line between rows does not end the table: a printed page's total, then the next printed page's
+      // letterhead and header, then the rest of the last row's narration)
+      const ls = reg.lines.filter(l => kinds.get(l) !== 'total');
       let i = 0;
       let reach = 0; // how far the current anchor's block reaches above it (centred)
       while (i < ls.length) {
@@ -329,8 +336,21 @@
         if (B) continue;
       }
     });
-    // lines too far from their anchor on the same page are nobody's
-    for (const [l, a] of own) if (l.page === a.page && Math.abs(l.y - a.y) > 8 * Math.max(l.h, a.h)) { own.delete(l); orphans.push(l); }
+    // lines too far from their anchor on the same page are nobody's (furniture, a header or a total in between
+    // does not count: the table goes on past them)
+    const regOf = new Map(regs.map(r => [r.page, r]));
+    const gapOf = (l, a) => {
+      const r = regOf.get(l.page);
+      if (!r || !r.all) return Math.abs(l.y - a.y);
+      const inReg = new Set(r.lines.filter(x => kinds.get(x) !== 'total'));
+      let i = r.all.indexOf(l), j = r.all.indexOf(a);
+      if (i > j) [i, j] = [j, i];
+      // the span between them, less the lines that are not the table's
+      let d = Math.abs(l.y - a.y);
+      for (let k = i + 1; k < j; k++) if (!inReg.has(r.all[k])) d -= Math.min(d, Math.abs(r.all[k - 1].y - r.all[k].y));
+      return d;
+    };
+    for (const [l, a] of own) if (l.page === a.page && Math.abs(l.y - a.y) > 8 * Math.max(l.h, a.h) && gapOf(l, a) > 8 * Math.max(l.h, a.h)) { own.delete(l); orphans.push(l); }
     return { own, orphans, splits, unclear };
   }
   // Split at a gap clearly wider than the others (the space between two rows); else the nearer anchor.
@@ -502,10 +522,12 @@
       if (!date) row._noDate = true;
       rows.push(row);
     }
+    const checks = subtotals(rows, M.lines.filter(l => !l.furniture && kinds.get(l) === 'total'), R, order);
     // anchors without a date: totals (no balance) are not vouchers; others are lost rows
     const kept = [];
     for (let i = 0; i < rows.length; i++) {
       const r = rows[i];
+      if (r._subtotal) continue;
       if (r._noDate && (r.balance == null || TOTAL.test(r._anchor.text))) continue;
       if (r._noDate) { issues.push({ kind: 'noDate', page: r.page }); r.date = kept.length ? kept[kept.length - 1].date : null; }
       if (r.date) kept.push(r);
@@ -520,9 +542,69 @@
     if (lostDates) issues.push({ kind: 'lostDates', n: lostDates });
     let orphanText = 0;
     for (const l of orphans) if (R.narration != null && cell(l, R.narration).length) orphanText++;
-    return { rows: kept, issues, orphanText, anchors: anchors.length };
+    for (const m of checks.mismatches) issues.push({ kind: 'subtotal', n: 0, page: m.page, rows: m.rows });
+    return { rows: kept, issues, orphanText, anchors: anchors.length, checks };
   }
 
+  // Subtotals and the grand total (Stage G.5). A line with no date whose withdrawal and deposit figures equal the
+  // sums of the rows since the previous subtotal (or since its page began) is a subtotal; one equal to the sums of
+  // every row so far is the grand total. Verified, they are no rows, and they check the rows they close. A total
+  // by its label ("Page Total", data/words.json) whose figures match neither flags the rows in between. Without a
+  // label the arithmetic alone decides; a label without matching sums is only a hint that something was lost.
+  function subtotals(rows, totals, R, order) {
+    const out = { subtotals: 0, grand: false, mismatches: [] };
+    if (R.debit == null || R.credit == null) return out;
+    const events = rows.map(r => ({ i: order.get(r._anchor), r }));
+    for (const l of totals) events.push({ i: order.get(l), l });
+    events.sort((a, b) => a.i - b.i);
+    const near = (a, b) => Math.abs(a - b) < 0.005;
+    let since = [], page = null, pageRows = [], all = [];
+    const sum = (list, k) => round(list.reduce((s, r) => s + (r[k] || 0), 0));
+    for (const e of events) {
+      const line = e.l || e.r._anchor;
+      if (line.page !== page) { page = line.page; pageRows = []; }
+      const cand = e.l || (e.r._noDate ? e.r : null);
+      if (!cand) { since.push(e.r); pageRows.push(e.r); all.push(e.r); continue; }
+      const d = e.l ? numIn(e.l, R.debit) : null, c = e.l ? numIn(e.l, R.credit) : null;
+      const dv = e.l ? (d ? d.value : null) : e.r.debit || null, cv = e.l ? (c ? c.value : null) : e.r.credit || null;
+      const fits = list => list.length > 0 && (dv != null || cv != null) && (dv == null || near(dv, sum(list, 'debit'))) && (cv == null || near(cv, sum(list, 'credit')));
+      const labelled = TOTAL.test(line.text);
+      if (fits(since) || fits(pageRows) || fits(all)) {
+        const grand = !fits(since) && !fits(pageRows);
+        line.subtotal = grand ? 'grand' : 'page';
+        if (grand) out.grand = true; else out.subtotals++;
+        if (e.r) e.r._subtotal = true;
+        since = [];
+        continue;
+      }
+      if (labelled && (dv != null || cv != null) && since.length) {
+        for (const r of since) r._flag = 'subtotal';
+        out.mismatches.push({ page: line.page, rows: since.length });
+        since = [];
+        continue;
+      }
+      if (e.r) { since.push(e.r); pageRows.push(e.r); all.push(e.r); }
+    }
+    return out;
+  }
+
+  // Label rows: some reports print a row as a short label on the dated line (the narration cut to the column)
+  // and the whole narration on the line below it: "SWEEP" / "SWEEP TRANSFER TO [#]", "Repayment" / "Repayment
+  // credit [#]". The row then owns the line its label echoes. Echoes counts the rows whose second line is
+  // longer than the first and begins with its first word, or holds the whole first line; the reading with
+  // clearly more echoes keeps label and detail together, whatever the line spacing suggests.
+  function echoes(rows) {
+    let n = 0;
+    for (const r of rows) {
+      const ps = r._pieces;
+      if (!ps || ps.length < 2) continue;
+      const a = ps[0].text, b = ps[1].text, w = (a.match(/^[A-Za-z]{3,}/) || [''])[0].toLowerCase();
+      if (b.length > a.length && ((w && b.toLowerCase().startsWith(w)) || (a.length >= 6 && b.includes(a)))) n++;
+    }
+    return n;
+  }
+  // (a third of the rows at least, and three more than the other reading)
+  const moreEchoes = (a, b) => a.echo >= a.nrows * 0.3 && a.echo - b.echo >= 3;
   // How many rows' narrations look whole, bank-agnostic (see docs §G tie-break).
   function narrationQuality(rows) {
     const lead = r => { const m = String(r.narration || '').match(/^[A-Za-z]{2,}/); return m ? m[0].toUpperCase() : ''; };
@@ -665,7 +747,9 @@
       const glue = joiner === 'space' ? ' ' : '';
       const rows = b.rows.map(r => {
         const out = { ...r, narration: norm(r._pieces.map(p => p.text).filter(Boolean).join(glue)) };
-        delete out._pieces; delete out._anchor; delete out._valueDate;
+        delete out._pieces; delete out._anchor; delete out._valueDate; delete out._subtotal;
+        // (a row between two totals whose figures do not add up)
+        if (out._flag) { out.flag = out._flag; delete out._flag; }
         chqToRef(out);
         return out;
       });
@@ -685,7 +769,9 @@
       cand.unsignedFirst = opening == null && !!oldest && !!oldest.unsigned;
       const lost = b.issues.filter(x => x.kind === 'lostDates').reduce((s, x) => s + x.n, 0) + b.issues.filter(x => x.kind === 'noDate').length;
       cand.value = res.score.value - lost * 20 - b.orphanText - rows.filter(r => !r.narration).length;
-      if (!best || cand.value > best.value || (cand.value === best.value && (best.quality == null ? (best.quality = narrationQuality(best.res.rows)) : best.quality) < (cand.quality = narrationQuality(res.rows)))) best = cand;
+      cand.echo = echoes(b.rows); cand.nrows = b.rows.length;
+      if (!best || cand.value > best.value || (cand.value === best.value && moreEchoes(cand, best))) best = cand;
+      else if (cand.value === best.value && !moreEchoes(best, cand) && (best.quality == null ? (best.quality = narrationQuality(best.res.rows)) : best.quality) < (cand.quality = narrationQuality(res.rows))) best = cand;
     } });
     const res = best.res;
     res.strategy = opts.strategy && opts.strategy !== 'auto' ? 'manual' : 'auto';
@@ -693,6 +779,7 @@
     res.join = best.join.joiner;
     res.joinWhy = best.join.why;
     res.roles = S.roles;
+    res.checks = best.checks;
     // too few rows for the equation between rows: a printed opening balance that every row agrees with verifies it
     res.verified = S.verified || (bal.opening != null && res.rows.length > 0 && res.rows.every(r => r.balance != null && r.ok));
     // no balance column: printed opening and closing balances check the totals and say which column is which
@@ -761,7 +848,7 @@
     else if (!clean) res.reason = res.reason || describe(res.issues[0]);
     return res;
   }
-  const describe = x => x.kind === 'lostDates' ? `${x.n} row(s) could not be told apart` : x.kind === 'noDate' ? 'A row has no date' : x.kind === 'serials' ? 'Serial numbers skip' : x.kind === 'dateOrder' ? 'Dates are out of order' : x.kind === 'firstSign' ? 'No opening balance: is the first amount a withdrawal or a deposit?' : x.kind === 'joiner' ? 'Too few wrapped narrations to tell how to join them' : x.kind === 'dateColumn' ? 'Two date columns and nothing says which is the transaction date' : x.kind === 'moneyGuess' ? 'No balance or header says which column is withdrawals and which deposits' : 'Check the reading';
+  const describe = x => x.kind === 'lostDates' ? `${x.n} row(s) could not be told apart` : x.kind === 'noDate' ? 'A row has no date' : x.kind === 'serials' ? 'Serial numbers skip' : x.kind === 'dateOrder' ? 'Dates are out of order' : x.kind === 'firstSign' ? 'No opening balance: is the first amount a withdrawal or a deposit?' : x.kind === 'joiner' ? 'Too few wrapped narrations to tell how to join them' : x.kind === 'dateColumn' ? 'Two date columns and nothing says which is the transaction date' : x.kind === 'moneyGuess' ? 'No balance or header says which column is withdrawals and which deposits' : x.kind === 'subtotal' ? 'A printed total does not match the rows above it' : 'Check the reading';
 
   // ---------- the interface the page uses (profiles and the mapping screen) ----------
   // Reader options in the mapping screen's terms: { headerLine, columnTypes: { label | '#colId': type }, layout,

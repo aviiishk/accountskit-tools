@@ -426,7 +426,30 @@ function show() {
   loadTL(); markExisting();
   renderAll();
 }
-function renderAll() { renderFigs(); renderRows(); renderLedgers(); renderRules(); renderList(); renderTL(); }
+function renderAll() { renderFigs(); renderRows(); renderLedgers(); renderRules(); renderList(); renderTL(); renderOffer(); }
+// Ledgers offered for rows whose narrations share a known purpose (data/shapes.json "offers"): one line, one button.
+const OFFERS = (((window.STT.data || {}).shapes || {}).offers || []).map(o => { try { return Object.assign({}, o, { rx: new RegExp(o.re, o.flags || '') }); } catch (e) { return null; } }).filter(Boolean);
+function offerRows() {
+  for (const o of OFFERS) { const rows = S.rows.filter(r => r.ledger !== o.ledger && o.rx.test(r.narration)); if (rows.length >= 2) return { o, rows }; }
+  return null;
+}
+function renderOffer() {
+  const el = $('offer'), f = offerRows();
+  el.hidden = !f;
+  if (!f) { el.innerHTML = ''; return; }
+  el.innerHTML = `${f.rows.length} rows ${esc(f.o.what)}. <button type="button" class="link" id="offerGo">Map them to ${esc(f.o.ledger)}<\/button>`;
+}
+document.addEventListener('click', e => {
+  if (!e.target || e.target.id !== 'offerGo') return;
+  const f = offerRows();
+  if (!f) return;
+  pushUndo();
+  if (!S.ledgers[f.o.ledger]) S.ledgers[f.o.ledger] = { group: f.o.group, create: true };
+  setLedger(f.rows, f.o.ledger);
+  renderAll(); snapshot();
+  toast(`${f.rows.length} row(s) mapped to ${f.o.ledger}`);
+  activity('Ledger set', `${f.rows.length} rows → ${f.o.ledger}`, null, 'check');
+});
 
 function renderTallyNote() { $('tallyNote').textContent = S.tallyNote || 'Nothing loaded yet.'; $('tallyNote').classList.toggle('info', !!S.tallyNote); }
 function renderFigs() {
