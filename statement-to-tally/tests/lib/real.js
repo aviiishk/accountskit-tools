@@ -7,15 +7,17 @@ const REAL = {
   federal: 'real-statement-1.pdf',
   kotak: 'real-statement-2.pdf',
   canara: 'real-statement-3.pdf',
-  kotakYear: 'real-statement-4.pdf'
+  kotakYear: 'real-statement-4.pdf',
+  icici: 'real-statement-5.pdf'
 };
 const TESTS = path.join(__dirname, '..');
-const realPath = key => path.join(TESTS, REAL[key]);
+const REAL_DIR = path.join(TESTS, 'real');
+const realPath = key => path.join(REAL_DIR, REAL[key]);
 const haveReal = key => fs.existsSync(realPath(key));
 
-// tests/real-expectations.json (git-ignored): { "<key>": { rows, opening, closing, ... } }
+// tests/real/expectations.json (git-ignored): { "<key>": { rows, opening, closing, ... } }
 function expectations() {
-  const f = path.join(TESTS, 'real-expectations.json');
+  const f = path.join(REAL_DIR, 'expectations.json');
   return fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : {};
 }
 

@@ -1,5 +1,5 @@
 // 7.1 Real statements (tests/*.pdf, git-ignored; skipped when absent). The expected values live in the git-ignored
-// tests/real-expectations.json because they contain real names. Every row is also compared with the reader as it
+// tests/real/expectations.json because they contain real names. Every row is also compared with the reader as it
 // was before this work (tests/legacy/core-v1.js) and every difference is printed.
 const { t } = require('./lib/check');
 const { REAL, realPath, haveReal, expectations, pagesOf } = require('./lib/real');
@@ -19,7 +19,7 @@ module.exports = async function run(report = []) {
     t.section('Real statement: ' + k);
     if (!haveReal(k)) { t.skip(k, 'PDF not present'); continue; }
     const e = exp[k];
-    if (!e) { t.skip(k, 'no entry in tests/real-expectations.json'); continue; }
+    if (!e) { t.skip(k, 'no entry in tests/real/expectations.json'); continue; }
     const pages = await pagesOf(realPath(k));
     const t0 = Date.now();
     const res = R.readStatement(pages, null);

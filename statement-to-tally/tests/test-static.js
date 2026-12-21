@@ -21,4 +21,9 @@ for (const f of files) {
   const mails = src.match(/[\w.+-]+@[\w-]+\.[a-z]{2,}/gi) || [];
   t.ok(`${f}: no e-mail addresses`, !mails.length, mails.slice(0, 3).join(', '));
 }
+t.section('static: generated data');
+{
+  const { build, OUT } = require('../tools/build-data.js');
+  t.ok('js/core/data.js matches data/*.json (run node tools/build-data.js)', fs.readFileSync(OUT, 'utf8').replace(/\r\n/g, '\n') === build());
+}
 t.done();

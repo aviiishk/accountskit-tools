@@ -6,6 +6,6 @@ node_modules/
 Thumbs.db
 # Test data derived from the real statements
 statement-to-tally/tests/golden/
-statement-to-tally/tests/real-expectations.json
+statement-to-tally/tests/real/
 statement-to-tally/tests/out/
 statement-to-tally/tests/synthetic/

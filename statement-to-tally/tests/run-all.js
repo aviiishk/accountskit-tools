@@ -5,6 +5,7 @@ const path = require('path');
 const SUITES = [
   ['static', 'test-static.js'],
   ['party', 'run-party-tests.js'],
+  ['tokens (A–B)', 'test-tokens.js'],
   ['reader (unit)', 'test-reader.js'],
   ['synthetic', 'test-synthetic.js'],
   ['mapping (core)', 'test-mapping.js'],

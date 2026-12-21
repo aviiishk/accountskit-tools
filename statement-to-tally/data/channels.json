@@ -1,0 +1,4 @@
+{
+  "_readme": "Payment channel and remark codes that are never a party name (Stage J).",
+  "channels": ["UPI", "UPIAR", "UPIAB", "UPIOUT", "UPIIN", "NEFT", "RTGS", "IMPS", "MMT", "INF", "INFT", "IFN", "IFI", "IFO", "NFT", "BIL", "ONL", "CLG", "GIB", "TRF", "TRFR", "TFR", "NACH", "ACH", "ECS", "POS", "PCD", "ECOM", "VPS", "IPS", "ATM", "NFS", "NWD", "MB", "IB", "INB", "FT", "BY", "TO", "FROM", "DR", "CR", "P2A", "P2M", "P2P", "IN", "OUT", "CHQ", "CHEQUE", "CASH", "DEP", "WDL", "TRANSFER", "PAYMENT", "SENT", "RECEIVED", "REQUEST", "MANDATEEXECU", "OTHERS", "NULL", "NA", "NIL", "UPI-", "INETIMPS", "ATTN", "PAYMENT FROM PHONE", "PAY", "PAID", "COLLECT", "REF", "UTR", "TXN"]
+}

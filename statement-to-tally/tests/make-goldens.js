@@ -17,7 +17,7 @@ const { REAL, pagesOf } = require('./lib/real');
   const browser = await launch();
   if (!browser) { console.error('No Chrome found (set CHROME_PATH).'); process.exit(2); }
   for (const [key, file] of Object.entries(REAL)) {
-    const pdf = path.join(__dirname, file);
+    const pdf = path.join(__dirname, 'real', file);
     if (!fs.existsSync(pdf)) { console.log(`${key}: ${file} missing, skipped`); continue; }
     const res = C.parsePdfPages(await pagesOf(pdf));
     fs.writeFileSync(path.join(dir, key + '.rows.json'), JSON.stringify(res.rows.map(r => [r.date, r.narration, r.ref, r.debit, r.credit, r.balance])));
