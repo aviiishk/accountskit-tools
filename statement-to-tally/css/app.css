@@ -238,7 +238,7 @@ aside{display:grid;gap:16px}
 #tlStatus:empty{display:none}
 #ledSearch{margin-bottom:8px;padding-left:40px;background:var(--card) var(--i-search) no-repeat 12px center/18px}
 .ledgers{display:grid;max-height:360px;overflow:auto;border:1px solid var(--line);border-radius:10px}
-.ledgers>div{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding:8px 12px;border-bottom:1px solid var(--line-2)}
+.ledgers>div{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding:8px 12px;border-bottom:1px solid var(--line-2);content-visibility:auto;contain-intrinsic-size:auto 100px}
 .ledgers>div>select,.ledgers>div>.ltag{margin-left:26px;width:calc(100% - 26px)}
 .ledgers>div:last-child{border-bottom:0}
 .ledgers .chk{margin:0;align-items:center;font-size:14px;overflow-wrap:break-word}
@@ -354,3 +354,6 @@ body.mapping-open #drop,body.mapping-open #banks,body.mapping-open #review{displ
 #mapping .map-rows th:nth-child(6){width:28px}
 #mapping .map-rows td{font-size:12px}
 #mapping .map-lines.sheet th:first-child{width:32px}
+.perf-panel{position:fixed;right:12px;bottom:12px;z-index:50;margin:0;padding:10px 12px;font:12px/1.5 ui-monospace,Consolas,monospace;background:var(--card,#fff);color:var(--ink,#0f172a);border:1px solid var(--line);border-radius:8px;box-shadow:0 4px 16px rgba(15,23,42,.12);white-space:pre}
+.prog-row{display:flex;align-items:center;gap:12px;width:100%;max-width:400px}
+.prog-row .prog{flex:1}

@@ -6,10 +6,11 @@
        options, model, issues }
    Browser (window.STT.solve) and Node (module.exports). */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./normalise.js'), require('./tokens.js'), require('./layout.js'), require('./meta.js'), require('./data.js'), require('./profiles.js'));
-  else (root.STT = root.STT || {}).solve = factory(root.STT.normalise, root.STT.tokens, root.STT.layout, root.STT.meta, root.STT.data, root.STT.profiles);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (N, K, Y, MT, DATA, PR) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./normalise.js'), require('./tokens.js'), require('./layout.js'), require('./meta.js'), require('./data.js'), require('./profiles.js'), require('./perf.js'));
+  else (root.STT = root.STT || {}).solve = factory(root.STT.normalise, root.STT.tokens, root.STT.layout, root.STT.meta, root.STT.data, root.STT.profiles, root.STT.perf);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (N, K, Y, MT, DATA, PR, PF) {
   'use strict';
+  const T = PF ? PF.time : (n, f) => f();
   const { norm, round, finalize } = N;
   const WD = (DATA && DATA.words) || { opening: [], closing: [], total: [], footer: [] };
   const CONV = (DATA && DATA.banks && DATA.banks.conventions) || {};
@@ -608,11 +609,11 @@
   // opts: { roles: {colId: role}, strategy, joiner: 'none'|'space', dateOrder, headerLine, swap, tokens }
   function read(pages, opts = {}) {
     const toks = opts.tokens ? pages : pages.map((items, i) => (opts.ocr ? K.fromOcrItems(items, i + 1) : K.fromItems(items, i + 1)));
-    const M = Y.analyse(toks, { headerLine: opts.headerLine, dateOrder: opts.dateOrder, bounds: opts.bounds });
+    const M = analyseOf(toks, opts);
     return readModel(M, opts);
   }
   function readModel(M, opts = {}) {
-    const S = solveRoles(M, opts.roles || {});
+    const S = T('F roles', () => solveRoles(M, opts.roles || {}));
     const R = {};
     for (const r of ROLES) R[r] = colOf(S.roles, r);
     const ctx = { R, mode: S.scheme && S.scheme.mode, roles: S.roles, header: M.header, headerSig: M.header ? M.header.sig : null, dateOrder: M.dateOrder, order: S.fit && S.fit.order };
@@ -636,7 +637,7 @@
     const regLines = new Set(regs.flatMap(r => r.lines));
     // statement details from outside the table
     const metaText = M.lines.filter(l => !regLines.has(l)).map(l => l.text).join('\n');
-    const meta = MT.detectMeta(metaText, { tableLines: [...regLines].map(l => l.text) });
+    const meta = T('H meta', () => MT.detectMeta(metaText, { tableLines: [...regLines].map(l => l.text) }));
     const bal = balances(M, ctx, regs);
     // a spreadsheet carries a long narration on to the rows below its row (it has no page to centre a row on):
     // its rows start at the date ("top") unless Adjust reading says otherwise, and title cells above the first row
@@ -645,7 +646,7 @@
     const strategies = opts.strategy && opts.strategy !== 'auto' ? [opts.strategy] : sheet ? ['top'] : STRATEGIES;
     let best = null;
     const seen = new Set();
-    for (const strategy of strategies) {
+    T('G rows', () => { for (const strategy of strategies) {
       // strategies that give every line the same owner read the same rows: score each distinct one once
       const owned = ownership(regs, ctx.kinds, strategy, ctx.hug);
       const lineNo = new Map(M.lines.map((l, i) => [l, i]));
@@ -685,7 +686,7 @@
       const lost = b.issues.filter(x => x.kind === 'lostDates').reduce((s, x) => s + x.n, 0) + b.issues.filter(x => x.kind === 'noDate').length;
       cand.value = res.score.value - lost * 20 - b.orphanText - rows.filter(r => !r.narration).length;
       if (!best || cand.value > best.value || (cand.value === best.value && (best.quality == null ? (best.quality = narrationQuality(best.res.rows)) : best.quality) < (cand.quality = narrationQuality(res.rows)))) best = cand;
-    }
+    } });
     const res = best.res;
     res.strategy = opts.strategy && opts.strategy !== 'auto' ? 'manual' : 'auto';
     res.layout = best.strategy;
@@ -786,8 +787,32 @@
   }
   const colKey = c => c.label || '#' + c.id;
   // pages: pdf.js/OCR items per page, or (tokens: true) tokens per page already, as K.fromGrid makes for a sheet.
+  // (cached per pages array: Adjust reading reads the same pages again for every change)
+  const TOKENS = { plain: new WeakMap(), ocr: new WeakMap() };
   function tokensOf(pages, ocr, tokens) {
     if (tokens) return pages;
+    const cache = ocr ? TOKENS.ocr : TOKENS.plain;
+    if (cache.has(pages)) return cache.get(pages);
+    const out = tokensFrom(pages, ocr);
+    cache.set(pages, out);
+    return out;
+  }
+  // The layout model (stages C–E) depends on the tokens and three options only: kept for the last few option sets
+  // of each document, so Adjust reading's changes of join, layout, types or swap do not analyse it again.
+  // (the later stages only read the model)
+  const MODELS = new WeakMap();
+  function analyseOf(toks, o = {}) {
+    const key = JSON.stringify([o.headerLine || null, o.dateOrder || null, o.bounds || null]);
+    let m = MODELS.get(toks);
+    if (!m) { m = new Map(); MODELS.set(toks, m); }
+    if (m.has(key)) return m.get(key);
+    const M = Y.analyse(toks, { headerLine: o.headerLine, dateOrder: o.dateOrder, bounds: o.bounds });
+    m.set(key, M);
+    if (m.size > 6) m.delete(m.keys().next().value);
+    return M;
+  }
+  const primeTokens = (pages, toks, ocr) => { (ocr ? TOKENS.ocr : TOKENS.plain).set(pages, toks); };
+  function tokensFrom(pages, ocr) {
     return pages.map((p, i) => {
       const items = Array.isArray(p) ? p : p.items || (p.lines || []).flatMap(l => l.items);
       return ocr ? K.fromOcrItems(items, i + 1) : K.fromItems(items, i + 1);
@@ -797,9 +822,9 @@
   // pages: items per page. profile: saved options (tried first, kept unless auto reads strictly better).
   // extra.options: the mapping screen's choices (always win). extra.ocr: the items are OCR words.
   function readStatement(pages, profile, extra = {}) {
-    const toks = tokensOf(pages, extra.ocr, extra.tokens);
+    const toks = T('A tokens', () => tokensOf(pages, extra.ocr, extra.tokens));
     const one = (name, o) => {
-      const M = Y.analyse(toks, { headerLine: o.headerLine, dateOrder: o.dateOrder, bounds: o.bounds });
+      const M = analyseOf(toks, o);
       const opts = toOpts(M, o);
       opts.manualDateOrder = !!o.dateOrder;
       const res = readModel(M, opts);
@@ -810,7 +835,7 @@
     if (extra.options) {
       const res = one('manual', extra.options);
       // the layout's fingerprint is the automatic reading's, so a saved profile is found again next time
-      res.fingerprint = fingerprintOf(Object.keys(extra.options).some(k => k === 'headerLine' || k === 'bounds') ? Y.analyse(toks, {}) : res.model, res.meta && res.meta.bank);
+      res.fingerprint = fingerprintOf(Object.keys(extra.options).some(k => k === 'headerLine' || k === 'bounds') ? analyseOf(toks, {}) : res.model, res.meta && res.meta.bank);
       return res;
     }
     const auto = one('auto', {});
@@ -847,10 +872,8 @@
     return PR ? PR.fingerprint(M, bank || '') : null;
   }
   // About n lines as the reader sees them, for the mapping screen (see js/app/mapping.js).
-  function previewLines(pages, n = 40, opts = {}, extra = {}) {
-    const toks = tokensOf(pages, extra.ocr, extra.tokens);
-    const M = Y.analyse(toks, { headerLine: opts.headerLine, dateOrder: opts.dateOrder, bounds: opts.bounds });
-    const res = readModel(M, toOpts(M, opts));
+  // The lines and columns of a reading, for the mapping screen (about n lines from just above the table).
+  function previewOf(M, res, n = 40) {
     const all = M.lines.slice(0, 400);
     const hdr = M.header ? all.indexOf(M.header.lines.find(l => l.sig === M.header.sig) || M.header.lines[0]) : -1;
     const firstTable = all.indexOf(M.table[0]);
@@ -861,6 +884,16 @@
     const cols = M.cols.map(c => ({ str: colKey(c), label: c.label || '', type: ROLE_TYPE[res.roles[c.id]] || res.roles[c.id] || 'ignore', x0: c.x0, x1: c.x1 }));
     return { lines, cols, headerIndex: hdr >= 0 && hdr >= start ? hdr - start : -1, width };
   }
+  function previewLines(pages, n = 40, opts = {}, extra = {}) {
+    const M = analyseOf(tokensOf(pages, extra.ocr, extra.tokens), opts);
+    return previewOf(M, readModel(M, toOpts(M, opts)), n);
+  }
+  // Adjust reading: one analysis and one reading give both the preview and the result.
+  function adjust(pages, options, extra = {}, n = 40) {
+    const res = readStatement(pages, null, Object.assign({}, extra, { options }));
+    return { model: previewOf(res.model, res, n), res };
+  }
 
-  return { readStatement, previewLines, fingerprintOf, toOpts, read, readModel, solveRoles, evaluate, passes, points, categorise, ownership, gapSplit, centredSplit, decideJoiner, chqToRef, narrationQuality, lineKind, regions, balances, accept, ROLES, STRATEGIES };
+
+  return { primeTokens, analyseOf, adjust, previewOf, readStatement, previewLines, fingerprintOf, toOpts, read, readModel, solveRoles, evaluate, passes, points, categorise, ownership, gapSplit, centredSplit, decideJoiner, chqToRef, narrationQuality, lineKind, regions, balances, accept, ROLES, STRATEGIES };
 });

@@ -5,9 +5,9 @@
    column { id, x0, x1, kind: 'data'|'text', support, profile: {kind: count}, rightAligned, serial, label, hint }
    Browser (window.STT.layout) and Node (module.exports). */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./normalise.js'), require('./tokens.js'), require('./data.js'));
-  else (root.STT = root.STT || {}).layout = factory(root.STT.normalise, root.STT.tokens, root.STT.data);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (N, K, DATA) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./normalise.js'), require('./tokens.js'), require('./data.js'), require('./perf.js'));
+  else (root.STT = root.STT || {}).layout = factory(root.STT.normalise, root.STT.tokens, root.STT.data, root.STT.perf);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (N, K, DATA, PF) {
   'use strict';
   const { norm } = N;
 
@@ -393,11 +393,20 @@
 
   // ---------- the layout model ----------
   // tokensByPage: [[token…] per page]. opts: { headerLine?, dateOrder? }.
+  const TYPED = new WeakMap();
+  const typePage = (toks, i) => K.typeTokens(toks.map(t => ({ ...t, page: i + 1 })));
+  // A reader that typed the pages as they arrived (js/app/read-worker.js) hands them over here.
+  const primeTyped = (tokensByPage, typed) => { TYPED.set(tokensByPage, typed); };
   function analyse(tokensByPage, opts = {}) {
-    const pages = tokensByPage.map((toks, i) => ({ page: i + 1, lines: buildLines(K.typeTokens(toks.map(t => ({ ...t, page: i + 1 }))), i + 1) }));
-    markFurniture(pages);
-    let { cols, lines: table } = findColumns(pages, opts.bounds);
-    const repaired = repairFragments(pages, cols);
+    const T = PF ? PF.time : (n, f) => f();
+    // typing depends on the tokens alone: done once per document, each reading works on its own copies
+    let cached = TYPED.get(tokensByPage);
+    if (!cached) { cached = T('B typing', () => tokensByPage.map(typePage)); TYPED.set(tokensByPage, cached); }
+    const typed = cached.map(p => p.map(t => ({ ...t })));
+    const pages = T('C lines', () => typed.map((toks, i) => ({ page: i + 1, lines: buildLines(toks, i + 1) })));
+    T('C furniture', () => markFurniture(pages));
+    let { cols, lines: table } = T('D columns', () => findColumns(pages, opts.bounds));
+    const repaired = T('D repair', () => repairFragments(pages, cols));
     if (repaired) {
       // a repaired line may now be a transaction line (a date completed across lines)
       for (const p of pages) for (const l of p.lines) { l.hasDate = l.tokens.some(t => t.k === 'date'); l.txn = l.hasDate && l.tokens.some(t => t.k === 'amount' || t.k === 'int' || t.k === 'amountPart'); }
@@ -406,7 +415,7 @@
     }
     // a line whose only token was a fragment joined to the line above is gone
     for (const p of pages) p.lines = p.lines.filter(l => l.tokens.length);
-    const header = findHeader(pages, cols, opts);
+    const header = T('E header', () => findHeader(pages, cols, opts));
     if (header) cols.forEach((c, i) => { c.label = header.labels[i] || ''; const h = hintOf(c.label); c.hint = h.hint; });
     // the header repeated on later pages: the same stacked lines around each copy of its main line
     if (header) {
@@ -423,5 +432,5 @@
     return { pages, lines: pages.flatMap(p => p.lines), table, cols, header, dateOrder: order.order, dateOrderAmbiguous: order.ambiguous, repaired };
   }
 
-  return { buildLines, markFurniture, components, findColumns, profile, share, columnOf, repairFragments, hintOf, joinStack, findHeader, analyse, words };
+  return { typePage, primeTyped, buildLines, markFurniture, components, findColumns, profile, share, columnOf, repairFragments, hintOf, joinStack, findHeader, analyse, words };
 });

@@ -4,6 +4,16 @@ const STT = window.STT;
 const C = Object.assign({}, STT.normalise, STT.pdfLines, STT.solve, STT.sheets, STT.party, STT.tallyImport, STT.tallyXml);
 if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = 'lib/pdf.worker.min.js';
 const $ = id => document.getElementById(id);
+// ?perf=1: stage timings (js/core/perf.js) shown in a panel after each read
+const PF = STT.perf || { time: (n, f) => f(), timeAsync: (n, f) => f(), summary: () => [], reset() { }, now: () => Date.now() };
+const PERF = /[?&]perf=1\b/.test(location.search);
+function showPerf(total) {
+  if (!PERF) return;
+  let el = $('perfPanel');
+  if (!el) { el = document.createElement('pre'); el.id = 'perfPanel'; el.className = 'perf-panel'; el.setAttribute('aria-label', 'Timings'); document.body.appendChild(el); }
+  el.textContent = PF.summary().map(x => `${x.name.padEnd(16)} ${String(x.ms).padStart(8)} ms${x.n > 1 ? ' ×' + x.n : ''}`).join('\n') + (total != null ? `\n${'upload→review'.padEnd(16)} ${String(Math.round(total)).padStart(8)} ms` : '');
+  window.__sttPerf = { stages: PF.summary(), total };
+}
 const GROUPS = ['Suspense A/c', 'Sundry Creditors', 'Sundry Debtors', 'Indirect Expenses', 'Direct Expenses', 'Indirect Incomes', 'Direct Incomes', 'Purchase Accounts', 'Sales Accounts', 'Cash-in-hand', 'Bank Accounts', 'Bank OD A/c', 'Loans (Liability)', 'Secured Loans', 'Unsecured Loans', 'Loans & Advances (Asset)', 'Current Liabilities', 'Current Assets', 'Duties & Taxes', 'Capital Account', 'Fixed Assets', 'Investments', 'Deposits (Asset)', 'Provisions'];
 const DEFAULT_RULES = [
   { m: 'ATM', l: 'Cash', g: 'Cash-in-hand' },
@@ -16,7 +26,8 @@ const DEFAULT_RULES = [
   { m: 'CHRG', l: 'Bank Charges', g: 'Indirect Expenses' },
   { m: 'CHARGES', l: 'Bank Charges', g: 'Indirect Expenses' }
 ];
-const fmt = n => n == null || n === '' ? '' : Number(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const NF = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fmt = n => n == null || n === '' ? '' : NF.format(Number(n));
 const dmy = d => d ? d.split('-').reverse().join('/') : '';
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -27,7 +38,12 @@ let undoStack = [], pendingFile = null, downloads = null;
 function loadPrefs() {
   try { const p = JSON.parse(localStorage.getItem('stt.v1') || '{}'); return p; } catch (e) { return {}; }
 }
-function savePrefs() {
+// Settings only (rules, groups, toggles), never the statement: written after a pause, and when the page is hidden.
+let prefsTimer = null;
+function savePrefs() { clearTimeout(prefsTimer); prefsTimer = setTimeout(writePrefs, 300); }
+addEventListener('pagehide', () => { if (prefsTimer) { clearTimeout(prefsTimer); writePrefs(); } });
+function writePrefs() {
+  prefsTimer = null;
   try {
     const groups = {}; for (const [k, v] of Object.entries(S.ledgers)) groups[k] = v.group;
     const prev = loadPrefs();
@@ -41,25 +57,74 @@ S.autoParty = prefs.autoParty !== false;
 // Title Case for ALL-CAPS party names: on unless turned off, so new exports keep the ledger names made before.
 S.titleCase = prefs.titleCase !== false;
 
+// ---------- the reading worker (js/app/read-worker.js) ----------
+// pdf.js and the reader run in a worker so the page stays responsive; where a worker cannot start (file://) the
+// same code runs here instead. The worker is started when the page loads, so it is warm when a file is chosen.
+let RW = null, rwSeq = 0;
+const rwWait = new Map();
+function readWorker() {
+  if (RW !== null) return RW || null;
+  try { RW = new Worker('js/app/read-worker.js'); } catch (e) { RW = false; return null; }
+  RW.onmessage = e => {
+    const d = e.data, w = rwWait.get(d.id);
+    if (!w) return;
+    if (d.progress) { if (w.progress) w.progress(d.progress); return; }
+    rwWait.delete(d.id); w.resolve(d);
+  };
+  RW.onerror = e => {
+    if (e.preventDefault) e.preventDefault();
+    const err = Object.assign(new Error('worker failed'), { worker: true });
+    for (const w of rwWait.values()) w.reject(err);
+    rwWait.clear(); try { RW.terminate(); } catch (x) { } RW = false;
+  };
+  return RW;
+}
+// null when there is no worker: the caller reads on the main thread
+function rwCall(m, transfer, progress) {
+  const w = readWorker();
+  if (!w) return null;
+  const id = ++rwSeq;
+  return new Promise((resolve, reject) => { rwWait.set(id, { resolve, reject, progress }); w.postMessage(Object.assign({}, m, { id }), transfer || []); });
+}
+// Cancel: stop the worker (a fresh one starts with the next file)
+function rwCancel() {
+  if (!RW) return;
+  try { RW.terminate(); } catch (e) { }
+  RW = null;
+  for (const w of rwWait.values()) w.resolve({ cancelled: true });
+  rwWait.clear();
+}
+const rwWarm = () => { const p = rwCall({ op: 'warm' }); if (p) p.then(d => { window.__sttWorkerReady = { realPdfWorker: !!(d && d.realPdfWorker) }; }, () => { }); };
+if ('requestIdleCallback' in window) requestIdleCallback(rwWarm, { timeout: 500 }); else setTimeout(rwWarm, 0);
+// Adjust reading's re-readings go to the worker that holds the statement (null: read here)
+function remoteMap() { const w = RW; return o => (RW && RW === w ? rwCall({ op: 'map', options: o }) : null); }
+function mergePerf(list) { for (const x of list || []) PF.add(x.name, x.ms, PF.now()); }
+
 // ---------- reading files ----------
 // The pdf.js worker is bundled inline above (window.pdfjsWorker), so no worker file is needed.
 
 function msg(t, err) { $('msg').textContent = t; $('msg').className = err ? 'err' : ''; progress(t); }
 // UI only: fill the bar from "Reading page X of Y"; hidden for any other message.
-function progress(t) { const m = /page (\d+) of (\d+)/i.exec(t || ''), p = $('prog'); p.hidden = !m; if (m) p.firstElementChild.style.width = (100 * m[1] / m[2]) + '%'; }
+function progress(t) { const m = /page (\d+) of (\d+)/i.exec(t || ''), p = $('prog'); p.hidden = !m; $('cancelRead').hidden = !m; if (m) p.firstElementChild.style.width = (100 * m[1] / m[2]) + '%'; }
+// Cancel a long read or OCR: the worker (or the OCR engine) is stopped; nothing half-read is shown
+let CANCEL = false, OCRW = null, OCRRUN = 0;
+// (OCR stops after the page it is on: tesseract cannot be stopped inside a page)
+$('cancelRead').onclick = () => { CANCEL = true; OCRRUN++; rwCancel(); msg('Stopped. Choose a file to read it again.'); };
 function toast(t) { const e = $('toast'); e.textContent = t; e.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('show'), 2600); }
 
 async function readFile(file, password) {
-  pendingFile = file;
+  pendingFile = file; CANCEL = false;
+  PF.reset(); const t0 = PF.now();
   const name = file.name.toLowerCase();
   msg('Reading ' + file.name + '…');
   try {
     let res;
     if (name.endsWith('.pdf')) res = await readPdf(file, password);
     else res = await readSheet(file);
-    if (!res) return;
+    if (!res || CANCEL) return;
     $('pw').classList.remove('show');
     accept(res, file.name);
+    const tr = PF.now(); requestAnimationFrame(() => setTimeout(() => { PF.add('paint', PF.now() - tr, tr); showPerf(PF.now() - t0); }));
   } catch (e) {
     // a file the reader understood but could not read (no header) goes to the mapping screen; anything else is a bug
     if (e && e.reason) { if (!openMapping({ reason: e.reason }, file.name, true)) noRows({ reason: e.reason, debug: { header: '', after: [] } }); return; }
@@ -142,36 +207,69 @@ function noRows(res) {
 }
 
 let pdfDoc = null; // the open PDF, kept for OCR
+function passwordAsk(wrong) {
+  $('pw').classList.add('show'); $('pwd').focus();
+  msg(wrong ? 'That password did not open the PDF. Try again.' : 'This PDF is locked. Enter its password (often your customer ID or date of birth).', wrong);
+}
 async function readPdf(file, password) {
+  const call = rwCall({ op: 'pdf', buf: await file.arrayBuffer(), password, profiles: savedProfiles(), party: partyOpts() }, null, p => msg(`Reading page ${p.page} of ${p.n}…`));
+  if (call) {
+    let d = null;
+    try { d = await call; } catch (e) { if (!e.worker) throw e; d = null; }
+    if (d) {
+      if (d.cancelled) return null;
+      if (d.password) { passwordAsk(d.wrong); return null; }
+      if (d.error) throw new Error(d.error);
+      if (d.noText) { await readPdfHere(file, password, true); return null; }
+      mergePerf(d.perf);
+      SRC = { kind: 'pdf', pages: d.pages || null, remote: remoteMap() };
+      seedParties(d.res.rows, d.parties);
+      return d.res;
+    }
+  }
+  return readPdfHere(file, password);
+}
+// The same on the main thread (no worker), and for OCR, which renders the pages here.
+async function readPdfHere(file, password, scanned) {
   if (!window.pdfjsLib) throw new Error('The PDF reader did not load. Reload the page, or use the Excel/CSV download of the statement.');
   const data = new Uint8Array(await file.arrayBuffer());
   let doc;
   try {
-    doc = await pdfjsLib.getDocument({ data, password: password || undefined, isEvalSupported: false }).promise;
+    doc = await PF.timeAsync('pdf open', () => pdfjsLib.getDocument({ data, password: password || undefined, isEvalSupported: false }).promise);
   } catch (e) {
-    if (e && e.name === 'PasswordException') {
-      $('pw').classList.add('show'); $('pwd').focus();
-      msg(password ? 'That password did not open the PDF. Try again.' : 'This PDF is locked. Enter its password (often your customer ID or date of birth).', !!password);
-      return null;
-    }
+    if (e && e.name === 'PasswordException') { passwordAsk(!!password); return null; }
     throw new Error('Could not open this PDF: ' + (e.message || e));
   }
+  if (scanned) { pdfDoc = doc; SRC = null; offerOcr(doc.numPages); return null; }
   const pages = [];
   for (let p = 1; p <= doc.numPages; p++) {
     msg(`Reading page ${p} of ${doc.numPages}…`);
     const page = await doc.getPage(p);
-    pages.push(C.itemsFromTextContent((await page.getTextContent()).items));
+    pages.push(await PF.timeAsync('pdf.js text', async () => C.itemsFromTextContent((await page.getTextContent()).items)));
     page.cleanup();
   }
   if (!C.textCount(pages)) { pdfDoc = doc; SRC = null; offerOcr(doc.numPages); return null; }
   SRC = { kind: 'pdf', pages };
-  return C.readStatement(SRC.pages, savedProfiles());
+  return PF.time('reader A–I', () => C.readStatement(SRC.pages, savedProfiles()));
 }
 
 async function readSheet(file) {
+  const call = rwCall({ op: 'sheet', buf: await file.arrayBuffer(), name: file.name, profiles: savedProfiles(), party: partyOpts() });
+  if (call) {
+    let d = null;
+    try { d = await call; } catch (e) { if (!e.worker) throw e; d = null; }
+    if (d) {
+      if (d.cancelled) return null;
+      if (d.sheets) SRC = { kind: 'sheet', sheets: d.sheets, remote: remoteMap() };
+      if (d.error) throw Object.assign(new Error(d.error), { reason: d.reason });
+      mergePerf(d.perf);
+      seedParties(d.res.rows, d.parties);
+      return d.res;
+    }
+  }
   const sheets = C.workbookSheets(XLSX, new Uint8Array(await file.arrayBuffer()), file.name);
   SRC = { kind: 'sheet', sheets };
-  return C.readSheets(sheets, savedProfiles());
+  return PF.time('reader A–I', () => C.readSheets(sheets, savedProfiles()));
 }
 
 // ---------- scanned PDFs: OCR with tesseract.js (lib/tesseract, loaded only when asked) ----------
@@ -188,10 +286,12 @@ async function runOcr() {
   const doc = pdfDoc; if (!doc) return;
   msg('Loading the OCR engine…');
   if (!window.Tesseract) await loadScript('lib/tesseract/tesseract.min.js');
-  const worker = await Tesseract.createWorker('eng', 1, { workerPath: 'lib/tesseract/worker.min.js', corePath: 'lib/tesseract/', langPath: 'lib/tesseract/', workerBlobURL: false, gzip: true });
+  CANCEL = false;
+  const run = ++OCRRUN, stopped = () => run !== OCRRUN;
+  const worker = OCRW = await Tesseract.createWorker('eng', 1, { workerPath: 'lib/tesseract/worker.min.js', corePath: 'lib/tesseract/', langPath: 'lib/tesseract/', workerBlobURL: false, gzip: true });
   const pages = [];
   try {
-    for (let p = 1; p <= doc.numPages; p++) {
+    for (let p = 1; p <= doc.numPages && !stopped(); p++) {
       msg(`OCR: reading page ${p} of ${doc.numPages}…`);
       const page = await doc.getPage(p);
       const scale = 2.5, vp = page.getViewport({ scale });
@@ -201,7 +301,8 @@ async function runOcr() {
       pages.push(C.itemsFromOcrWords(data.words, 1 / scale, page.getViewport({ scale: 1 }).height));
       page.cleanup();
     }
-  } finally { await worker.terminate(); }
+  } catch (e) { if (!stopped()) throw e; } finally { if (OCRW === worker) OCRW = null; await worker.terminate().catch(() => { }); }
+  if (stopped()) return;
   SRC = { kind: 'pdf', pages, ocr: true };
   const res = C.readStatement(SRC.pages, savedProfiles(), { ocr: true });
   res.ocr = true;
@@ -220,12 +321,12 @@ function start(res, fileName) {
   for (const r of S.rules) if (groups[r.l] == null && r.g) groups[r.l] = r.g;
   S._groups = groups;
   undoStack = [];
-  const byRule = mapByRules(), byParty = S.autoParty ? mapParties() : 0;
+  const byRule = PF.time('rules', mapByRules), byParty = S.autoParty ? PF.time('J party', mapParties) : 0;
   S.autoNote = S.autoParty || byRule ? `Ledgers set automatically: ${byParty} by party name, ${byRule} by rules, ${S.rows.filter(r => r.ledger === 'Suspense').length} left in Suspense.` : '';
   $('autoParty').checked = S.autoParty; $('titleCase').checked = S.titleCase;
   S.tallyNote = '';
   if (S.tally) setTimeout(() => { applyTally(false); undoStack = []; $('undo').disabled = true; });
-  show();
+  PF.time('render', show);
   snapshot();
   activity('Statement loaded', `${fileName} · ${S.rows.length} rows`, null, 'file');
 }
@@ -304,10 +405,10 @@ function pruneLedgers() {
   const used = new Set(S.rows.map(r => r.ledger || 'Suspense'));
   for (const k of Object.keys(S.ledgers)) if (!used.has(k) && k !== 'Suspense') delete S.ledgers[k];
 }
-function pushUndo() { undoStack.push(JSON.stringify({ rows: S.rows.map(r => [r.ledger, r.vtype, r.narration]), ledgers: S.ledgers })); if (undoStack.length > 30) undoStack.shift(); $('undo').disabled = false; }
+function pushUndo() { undoStack.push({ rows: S.rows.map(r => [r.ledger, r.vtype, r.narration]), ledgers: JSON.stringify(S.ledgers) }); if (undoStack.length > 30) undoStack.shift(); $('undo').disabled = false; }
 function undo() {
-  const u = undoStack.pop(); if (!u) return; const o = JSON.parse(u);
-  S.rows.forEach((r, i) => { [r.ledger, r.vtype, r.narration] = o.rows[i]; }); S.ledgers = o.ledgers;
+  const o = undoStack.pop(); if (!o) return;
+  S.rows.forEach((r, i) => { [r.ledger, r.vtype, r.narration] = o.rows[i]; }); S.ledgers = JSON.parse(o.ledgers);
   $('undo').disabled = !undoStack.length; renderAll(); snapshot();
 }
 
@@ -319,7 +420,7 @@ function step(n) {
 function show() {
   $('drop').style.display = 'none'; $('banks').style.display = 'none'; $('review').classList.add('show');
   step(2);
-  $('tablebox').scrollTop = 0;
+  VIEW.top = 0; requestAnimationFrame(() => { $('tablebox').scrollTop = 0; });
   $('bank').value = S.bank; $('bankGroup').value = S.bankGroup || 'Bank Accounts'; $('company').value = S.company || ''; $('from').value = S.from; $('to').value = S.to; $('mkBank').checked = !!S.mkBank;
   $('fname').textContent = S.fileName;
   loadTL(); markExisting();
@@ -386,8 +487,11 @@ function visible() {
 
 // The grid is virtual: up to VIRTUAL rows are all drawn; beyond that only the rows in view and a margin, with
 // spacers above and below (the rows' height is fixed), redrawn as the grid scrolls.
-const VIRTUAL = 200, MARGIN = 40;
-let VIEW = { rows: [], start: 0, end: 0, rh: 49 };
+const VIRTUAL = 60, MARGIN = 20;
+// (the window comes from the cached scroll position and box height: reading them right after a DOM change would
+// lay the whole page out again, once per render)
+let VIEW = { rows: [], start: 0, end: 0, rh: 58, top: 0, boxH: 0, measured: false };
+if (window.ResizeObserver) new ResizeObserver(es => { VIEW.boxH = es[0].contentRect.height; }).observe($('tablebox'));
 function rowHtml(r, i) {
   return `<tr data-id="${r.id}" aria-rowindex="${i + 2}" class="${r.ok ? '' : 'mis'}${r._sel ? ' sel' : ''}${r.vtype === 'Skip' ? ' skip' : ''}${(r.ledger || 'Suspense') === 'Suspense' ? ' sus' : ''}">
 <td><input type="checkbox" class="pick" ${r._sel ? 'checked' : ''} aria-label="Tick row"><\/td>
@@ -403,23 +507,32 @@ function rowHtml(r, i) {
 }
 function windowOf(n) {
   if (n <= VIRTUAL) return [0, n];
-  const box = $('tablebox'), rh = VIEW.rh;
-  const first = Math.floor(Math.max(0, box.scrollTop - 48) / rh);
+  const rh = VIEW.rh;
+  const first = Math.floor(Math.max(0, VIEW.top - 48) / rh);
   const start = Math.max(0, first - MARGIN);
-  return [start, Math.min(n, first + Math.ceil((box.clientHeight || 600) / rh) + MARGIN)];
+  return [start, Math.min(n, first + Math.ceil((VIEW.boxH || 600) / rh) + MARGIN)];
 }
 function renderRows() {
   const rows = visible();
   const [start, end] = windowOf(rows.length);
   VIEW = Object.assign(VIEW, { rows, start, end });
   $('tb').innerHTML = rows.slice(start, end).map((r, k) => rowHtml(r, start + k)).join('');
-  const tr = $('tb').firstElementChild;
-  if (tr && tr.offsetHeight) VIEW.rh = tr.offsetHeight;
-  $('padTop').firstElementChild.style.height = (start * VIEW.rh) + 'px';
-  $('padBot').firstElementChild.style.height = ((rows.length - end) * VIEW.rh) + 'px';
+  // the row height is fixed by the CSS: measured once, in the next frame (no extra layout)
+  if (!VIEW.measured) requestAnimationFrame(() => {
+    const tr = $('tb').firstElementChild;
+    if (!tr || !tr.offsetHeight) return;
+    VIEW.measured = true;
+    if (tr.offsetHeight !== VIEW.rh) { VIEW.rh = tr.offsetHeight; pads(); }
+  });
+  pads();
   $('grid').setAttribute('aria-rowcount', rows.length + 1);
   $('more').textContent = `${rows.length} of ${S.rows.length} rows`;
   $('all').checked = rows.length > 0 && rows.every(r => r._sel);
+}
+function pads() {
+  const { rows, start, end } = VIEW;
+  $('padTop').firstElementChild.style.height = (start * VIEW.rh) + 'px';
+  $('padBot').firstElementChild.style.height = ((rows.length - end) * VIEW.rh) + 'px';
 }
 // redraw the window when the view nears its edge (not while a cell in it is being edited)
 let scrollQueued = false;
@@ -428,6 +541,7 @@ $('tablebox').addEventListener('scroll', () => {
   scrollQueued = true;
   requestAnimationFrame(() => {
     scrollQueued = false;
+    VIEW.top = $('tablebox').scrollTop;
     if ($('tb').contains(document.activeElement)) return;
     const [s, e] = windowOf(VIEW.rows.length);
     if (s !== VIEW.start || e !== VIEW.end) renderRows();
@@ -444,7 +558,7 @@ function focusCell(id, cls) {
   let el = $('tb').querySelector(`tr[data-id="${id}"] .${cls}`);
   if (!el) {
     const i = VIEW.rows.findIndex(r => r.id === id); if (i < 0) return;
-    $('tablebox').scrollTop = Math.max(0, i * VIEW.rh - $('tablebox').clientHeight / 2);
+    $('tablebox').scrollTop = VIEW.top = Math.max(0, i * VIEW.rh - (VIEW.boxH || $('tablebox').clientHeight) / 2);
     renderRows();
     el = $('tb').querySelector(`tr[data-id="${id}"] .${cls}`);
   }
@@ -462,7 +576,7 @@ function renderLedgers() {
 <label class="chk" style="margin:0"><input type="checkbox" class="mk" ${v.create ? 'checked' : ''} ${v.exists ? 'disabled title="Already in Tally"' : ''}> <span>${esc(name)}<\/span> <small class="hint" style="margin:0" title="Rows using this ledger">${counts[name] || 0}<\/small><\/label>
 ${v.exists
   ? `<span class="ltag old" title="Exists in Tally – unchanged">In Tally<\/span>`
-  : `<select class="grp" aria-label="Group for ${esc(name)}">${GROUPS.map(g => `<option ${g === v.group ? 'selected' : ''}>${esc(g)}<\/option>`).join('')}${GROUPS.includes(v.group) ? '' : `<option selected>${esc(v.group)}<\/option>`}<\/select>` +
+  : `<select class="grp" aria-label="Group for ${esc(name)}"><option selected>${esc(v.group)}<\/option><\/select>` +
     (v.create ? `<span class="ltag new">New – will be created under ${esc(v.group)}<\/span>` : `<span class="ltag off">Not created (unticked) – must already exist in Tally<\/span>`)}<\/div>`).join('');
   filterLedgers();
 }
@@ -473,6 +587,15 @@ function filterLedgers() {
   const q = box.hidden ? '' : box.value.trim().toLowerCase();
   for (const d of items) d.hidden = !!q && !d.dataset.l.toLowerCase().includes(q);
 }
+// A ledger's group list is filled when it is first used (focus, click or touch): hundreds of ledgers would
+// otherwise build thousands of options nobody opens.
+function fillGroup(sel) {
+  if (sel.dataset.full) return;
+  const cur = sel.value;
+  sel.innerHTML = GROUPS.map(g => `<option ${g === cur ? 'selected' : ''}>${esc(g)}<\/option>`).join('') + (GROUPS.includes(cur) ? '' : `<option selected>${esc(cur)}<\/option>`);
+  sel.dataset.full = '1';
+}
+['focusin', 'pointerdown', 'mousedown', 'touchstart'].forEach(ev => $('ledgers').addEventListener(ev, e => { if (e.target.classList && e.target.classList.contains('grp')) fillGroup(e.target); }, { passive: true }));
 function fillGroupAll() { $('groupAll').innerHTML = '<option value="">Move all party ledgers to…<\/option>' + GROUPS.map(g => `<option>${esc(g)}<\/option>`).join(''); }
 fillGroupAll();
 function renderRules() {
@@ -498,14 +621,17 @@ function applyRules() {
 }
 function mapByRules() {
   let n = 0;
-  const rules = S.rules.filter(r => r.m && r.l);
+  // each rule compiled once: "/regex/flags" or plain text (case ignored)
+  const rules = S.rules.filter(r => r.m && r.l).map(r => {
+    if (/^\/.+\/[a-z]*$/.test(r.m)) { try { const p = r.m.lastIndexOf('/'), rx = new RegExp(r.m.slice(1, p), r.m.slice(p + 1) || 'i'); return Object.assign({}, r, { test: (n) => rx.test(n) }); } catch (e) { return Object.assign({}, r, { test: () => false }); } }
+    const m = r.m.toLowerCase();
+    return Object.assign({}, r, { test: (n, lc) => lc.includes(m) });
+  });
+  if (!rules.length) return 0;
   for (const row of S.rows) {
     if ((row.ledger || 'Suspense') !== 'Suspense') continue;
     const t = row.narration.toLowerCase();
-    const hit = rules.find(r => {
-      if (/^\/.+\/[a-z]*$/.test(r.m)) { try { const p = r.m.lastIndexOf('/'); return new RegExp(r.m.slice(1, p), r.m.slice(p + 1) || 'i').test(row.narration); } catch (e) { return false; } }
-      return t.includes(r.m.toLowerCase());
-    });
+    const hit = rules.find(r => r.test(row.narration, t));
     if (hit) { if (hit.g && !S.ledgers[hit.l]) S.ledgers[hit.l] = { group: hit.g, create: true }; setLedger([row], hit.l); n++; }
   }
   return n;
@@ -533,6 +659,21 @@ function specialLedgerName(kind) {
 // Narration shapes learned from the party ledgers the user set by hand (Stage J), kept in this browser.
 function learnedShapes() { try { return C.loadShapes(localStorage); } catch (e) { return {}; } }
 const partyOpts = () => ({ learned: learnedShapes(), titleCase: S.titleCase });
+// Party names per narration, cached for the options they were found with (the worker fills it for a new file).
+let PARTY = { key: '', map: new Map() };
+const partyKey = o => (o.titleCase === false ? '0' : '1') + JSON.stringify(o.learned || {});
+function partyOf(narr, o) {
+  const k = partyKey(o);
+  if (PARTY.key !== k) PARTY = { key: k, map: new Map() };
+  let x = PARTY.map.get(narr);
+  if (!x) { x = C.extractParty(narr, o); PARTY.map.set(narr, x); }
+  return x;
+}
+function seedParties(rows, list) {
+  if (!list || list.length !== rows.length) return;
+  PARTY = { key: partyKey(partyOpts()), map: new Map() };
+  rows.forEach((r, i) => PARTY.map.set(r.narration, list[i]));
+}
 // When a row gets a party ledger by hand, learn where the name sits in its narration and use it for the other
 // Suspense rows shaped the same. Returns how many other rows it filled.
 function learnFrom(r, name) {
@@ -555,7 +696,7 @@ function mapParties() {
   const o = partyOpts();
   for (const r of S.rows) {
     if ((r.ledger || 'Suspense') !== 'Suspense') continue;
-    const x = C.extractParty(r.narration, o);
+    const x = partyOf(r.narration, o);
     if (x.ledger) {
       // the same path as a rule: create the ledger under its group if it is new, then set it
       const [name, group] = specialLedgerName(x.ledger);
@@ -599,7 +740,8 @@ function buildXml(part) {
   const n = rows.filter(r => r.vtype !== 'Skip' && (!o.from || r.date >= o.from) && (!o.to || r.date <= o.to)).length;
   if (!n) { toast('No rows in that date range'); return null; }
   savePrefs();
-  const p = C.buildParts(rows, o);
+  const p = PF.time('XML build', () => C.buildParts(rows, o));
+  showPerf();
   return { xml: p.xml, n, masters: p.masters, vouchers: p.vouchers };
 }
 function baseName() { return (S.fileName || 'statement').replace(/\.[^.]+$/, ''); }
@@ -677,10 +819,20 @@ $('back').onclick = () => { $('review').classList.remove('show'); $('drop').styl
 ['focusin', 'click'].forEach(ev => $('exportPanel').addEventListener(ev, () => { if (S.rows.length) step(3); }));
 $('grid').addEventListener('focusin', () => { if (S.rows.length) step(2); });
 
-$('q').oninput = () => { $('tablebox').scrollTop = 0; renderRows(); };
-$('filter').onchange = () => { $('tablebox').scrollTop = 0; renderRows(); };
-$('adjust').onclick = () => openMapping(null, S.fileName, false);
-$('check').addEventListener('click', e => { if (e.target.id === 'adjust2') openMapping(null, S.fileName, false); });
+$('q').oninput = () => { $('tablebox').scrollTop = VIEW.top = 0; renderRows(); };
+$('filter').onchange = () => { $('tablebox').scrollTop = VIEW.top = 0; renderRows(); };
+// Adjust reading needs the statement's text items: the worker keeps them until asked
+async function adjust() {
+  if (SRC && SRC.kind === 'pdf' && !SRC.pages) {
+    const call = rwCall({ op: 'pages' });
+    const d = call ? await call.catch(() => null) : null;
+    if (!d || !d.pages) { toast('Read the file again to adjust the reading'); return; }
+    SRC.pages = d.pages;
+  }
+  openMapping(null, S.fileName, false);
+}
+$('adjust').onclick = adjust;
+$('check').addEventListener('click', e => { if (e.target.id === 'adjust2') adjust(); });
 $('all').onchange = () => { const v = $('all').checked; visible().forEach(r => r._sel = v); renderRows(); };
 
 const rowOf = el => S.rows[+el.closest('tr').dataset.id - 1];

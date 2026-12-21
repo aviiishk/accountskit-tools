@@ -41,7 +41,9 @@
     const p = XLSX.SSF.parse_date_code(v + 1 / 86400 / 2);
     return p ? new Date(p.y, p.m - 1, p.d) : v;
   }
-  const tokensOf = s => [K.fromGrid(s.grid || [], 1, s.merges || [])];
+  // (once per sheet: Adjust reading reads the same sheet again for every change)
+  const SHEET_TOKENS = new WeakMap();
+  const tokensOf = s => { let t = SHEET_TOKENS.get(s); if (!t) { t = [K.fromGrid(s.grid || [], 1, s.merges || [])]; SHEET_TOKENS.set(s, t); } return t; };
 
   // The mapping screen's sheet options for the reader: a header row number becomes that row's line.
   function readerOptions(toks, o) {
@@ -49,7 +51,7 @@
     const out = Object.assign({}, o);
     delete out.sheet; delete out.headerRow;
     if (o.headerRow != null) {
-      const M = Y.analyse(toks, { dateOrder: o.dateOrder });
+      const M = R.analyseOf(toks, { dateOrder: o.dateOrder });
       const l = M.lines.find(x => x.tokens.some(t => t.row === o.headerRow));
       if (l) out.headerLine = l.sig;
     }
@@ -92,7 +94,7 @@
     let cols = [], headerRow = -1;
     if (toks[0].length) {
       const pv = R.previewLines(toks, 400, o, { tokens: true });
-      const M = Y.analyse(toks, { headerLine: o.headerLine, dateOrder: o.dateOrder });
+      const M = R.analyseOf(toks, { headerLine: o.headerLine, dateOrder: o.dateOrder });
       const hl = M.header ? M.header.lines.filter(l => l.page === M.header.page && l.tokens.length) : [];
       if (hl.length) headerRow = Math.min(...hl.flatMap(l => l.tokens.map(t => t.row)));
       cols = pv.cols.map((c, k) => ({ index: Math.max(0, Math.floor((c.x0 + 2) / K.CELL_W)), key: c.str, label: c.label || 'Column ' + (Math.floor((c.x0 + 2) / K.CELL_W) + 1), type: c.type, id: k }));

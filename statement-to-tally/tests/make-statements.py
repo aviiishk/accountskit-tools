@@ -874,6 +874,12 @@ def make_scanned(seed=50):
     c.drawImage(ImageReader(img), 0, 0, width=A4[0], height=A4[1])
     c.showPage()
     c.save()
+    # five scanned pages: OCR progress per page and Cancel (tests/test-ocr.js)
+    c = canvas.Canvas(os.path.join(OUT, 'scanned-5.pdf'), pagesize=A4)
+    for _ in range(5):
+        c.drawImage(ImageReader(img), 0, 0, width=A4[0], height=A4[1])
+        c.showPage()
+    c.save()
     with open(os.path.join(OUT, 'expected-scanned.json'), 'w', encoding='utf-8') as f:
         json.dump({'file': 'scanned.pdf', 'opening': opening, 'closing': rows[-1]['balance'],
                    'rows': [{'date': r['date'], 'debit': r['debit'], 'credit': r['credit'], 'balance': r['balance']} for r in rows]}, f, indent=1)
@@ -901,6 +907,8 @@ if __name__ == '__main__':
     make_kotak_like('overdraft', 24, opening=2000.0, overdraft=True)
     # 7.6 performance: 60 pages, 3,000 rows
     make_kotak_like('perf-60-pages', 25, n=3000, opening=500000.0, per=50, wrap=46, compact=True)
+    # the 5-page budget (tests/test-perf-ui.js)
+    make_kotak_like('perf-5-pages', 29, n=60)
     make_tables()
     make_mapping_fixtures()
     make_scanned()

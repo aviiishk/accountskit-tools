@@ -6,6 +6,10 @@
 <meta name="color-scheme" content="light">
 <title>Bank statement to Tally</title>
 <meta name="claude:search" content="A bank statement converter for Indian accounting: drop a bank statement PDF, Excel or CSV, review every transaction in an editable grid with a running-balance check, assign Tally ledgers by hand or with keyword rules, and download a Tally XML import file or CSV. Works like a bank-to-Tally import utility, entirely in the browser.">
+<link rel="preload" href="lib/inter/inter-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="lib/inter/inter-latin-500-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="lib/inter/inter-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="lib/inter/inter-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="lib/inter/inter.css">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%278%27 fill=%27%232563EB%27/%3E%3Cpath d=%27M9 12h14l-4-4M23 20H9l4 4%27 stroke=%27white%27 stroke-width=%272.5%27 fill=%27none%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27/%3E%3C/svg%3E">
 <link rel="stylesheet" href="css/app.css">
@@ -37,7 +41,7 @@
     <button class="pri" id="pick" type="button">Choose file</button>
     <input type="file" id="file" accept=".pdf,.xlsx,.xls,.csv,.txt" hidden>
     <form id="pw"><label for="pwd">This PDF is locked</label><div class="pw-row"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><input id="pwd" type="password" placeholder="PDF password" autocomplete="off"><button class="pri" type="submit">Open</button></div><small>Often your customer ID or date of birth. It's used only to open the file here.</small></form>
-    <div class="prog" id="prog" hidden><i></i></div>
+    <div class="prog-row"><div class="prog" id="prog" hidden><i></i></div><button type="button" class="linkbtn" id="cancelRead" hidden>Cancel</button></div>
     <div id="msg" role="status" aria-live="polite"></div>
   </div>
 </section>
@@ -172,6 +176,7 @@
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="lib/pdf.min.js"></script>
 <script src="lib/xlsx.full.min.js"></script>
+<script src="js/core/perf.js"></script>
 <script src="js/core/normalise.js"></script>
 <script src="js/core/pdf-lines.js"></script>
 <script src="js/core/data.js"></script>

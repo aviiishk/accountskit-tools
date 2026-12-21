@@ -38,6 +38,20 @@ module.exports = async function run() {
     t.ok(`OCR reads the balances (${right} of ${want.length} right, ${secs} s)`, right >= Math.ceil(want.length * 0.75));
     const check = await page.$eval('#check', e => e.textContent);
     t.ok('the review says the reading came from OCR', /OCR/.test(check) || /OCR/.test(await page.$eval('#review', e => e.textContent)), check.slice(0, 120));
+    // five scanned pages: progress per page, and Cancel stops the OCR with nothing half-read shown
+    const FIVE = path.join(__dirname, 'synthetic', 'scanned-5.pdf');
+    if (fs.existsSync(FIVE)) {
+      await page.evaluate(() => scrollTo(0, 0)); await page.click('#back');
+      await (await page.$('#file')).uploadFile(FIVE);
+      await page.waitForSelector('#ocrGo', { timeout: 20000 });
+      await page.click('#ocrGo');
+      await page.waitForFunction(() => /OCR: reading page 2 of 5/.test(document.getElementById('msg').textContent), { timeout: 120000 });
+      t.ok('OCR shows its progress per page, with Cancel', await page.$eval('#cancelRead', e => !e.hidden) && await page.$eval('#prog', e => !e.hidden));
+      await page.click('#cancelRead');
+      await new Promise(r => setTimeout(r, 2500));
+      t.ok('Cancel stops the OCR: nothing is shown as read', /Stopped/.test(await page.$eval('#msg', e => e.textContent)) && !(await page.$eval('#review', e => e.classList.contains('show'))));
+      t.ok('the page still works after a cancel', await page.$eval('#cancelRead', e => e.hidden));
+    } else t.skip('OCR cancel', 'scanned-5.pdf not generated');
     t.eq('no console errors', errors.filter(e => !/favicon/.test(e)), []);
   } catch (e) {
     t.ok('OCR flow completes', false, e.message);

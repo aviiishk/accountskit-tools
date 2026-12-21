@@ -37,6 +37,16 @@ Every change is read again at once. Choose *Use this reading* to save it as a pr
 with the same layout is read that way automatically. Profiles and learned party-name shapes stay in this
 browser. They can be exported and imported as JSON.
 
+## Speed
+
+pdf.js and the reader run in a Web Worker (`js/app/read-worker.js`), started when the page loads. So the page
+never freezes while a statement is read, and a long read or OCR shows progress per page with a Cancel button.
+pdf.js extracts each page in its own worker while the reader already types the previous one. Opened from disk
+(`file://`), Chrome allows no workers, so the same code runs on the page instead: it gives the same result, only
+less smoothly. Serve the folder (for example with Live Server) for full speed. Add `?perf=1` to the URL to see
+the time each stage takes. `node tools/perf-report.js` measures every statement in `tests/real/` and the
+60-page synthetic statement.
+
 ## How the reader works
 
 The reader is general: no bank is named in its logic. It finds columns from geometry and decides each column's

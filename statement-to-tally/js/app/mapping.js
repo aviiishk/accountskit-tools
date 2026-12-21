@@ -61,28 +61,41 @@ function readerOptions() {
 }
 
 // the preview follows within 150 ms of a change: a short pause, then the reading (tens of ms for most statements)
-function schedule() { clearTimeout(st.timer); st.timer = setTimeout(() => run(false), 60); }
+function schedule() { clearTimeout(st.timer); st.timer = setTimeout(() => { st.timer = null; run(false); }, 60); }
+// The reading runs in the reading worker when it holds this statement (src.remote), else here. Only the latest
+// change is shown: a reading that comes back after a newer change was made is dropped.
 function run(first) {
   if (!st) return;
-  const o = readerOptions();
-  st.err = null;
-  try {
-    if (st.src.kind === 'pdf') {
-      st.model = R.previewLines(st.src.pages, 40, o, { ocr: st.src.ocr });
-      st.res = R.readStatement(st.src.pages, null, { options: o, ocr: st.src.ocr });
-    } else {
-      // a sheet goes through the same reader; only the view is a table of cells
-      st.model = SH.previewSheet(st.src.sheets, o, 30);
-      if (st.opts.sheet == null) st.opts.sheet = st.model.sheet;
-      st.res = SH.readSheets(st.src.sheets, null, { options: Object.assign({ sheet: st.model.sheet }, o) });
-    }
-  } catch (e) {
-    st.res = null; st.err = e.reason || e.message || String(e);
-  }
-  // (while a boundary is dragged the statement is not redrawn: the handle under the pointer must stay)
-  renderColumns(); if (!st.dragging) renderSource(); renderResult();
-  if (first) renderOptions();
+  const o = readerOptions(), s = st, seq = s.seq = (s.seq || 0) + 1, t0 = performance.now();
+  const show = (model, res, err) => {
+    if (st !== s || seq !== s.seq) return;
+    if (model) s.model = model;
+    s.res = res; s.err = err;
+    if (s.src.kind !== 'pdf' && s.opts.sheet == null && s.model) s.opts.sheet = s.model.sheet;
+    // (while a boundary is dragged the statement is not redrawn: the handle under the pointer must stay)
+    renderColumns(); if (!s.dragging) renderSource(); renderResult();
+    if (first) renderOptions();
+    s.ms = performance.now() - t0; window.__sttMapMs = s.ms;
+  };
+  const here = () => {
+    let model = null;
+    try {
+      if (s.src.kind === 'pdf') {
+        const a = R.adjust(s.src.pages, o, { ocr: s.src.ocr });
+        show(a.model, a.res, null);
+      } else {
+        // a sheet goes through the same reader; only the view is a table of cells
+        model = SH.previewSheet(s.src.sheets, o, 30);
+        show(model, SH.readSheets(s.src.sheets, null, { options: Object.assign({ sheet: model.sheet }, o) }), null);
+      }
+    } catch (e) { show(model, null, e.reason || e.message || String(e)); }
+  };
+  const far = s.src.remote && s.src.remote(o);
+  if (!far) { here(); return (s.pending = Promise.resolve()); }
+  return (s.pending = far.then(d => { if (!d || d.cancelled) return; show(d.model, d.error ? null : d.res, d.error ? (d.reason || d.error) : null); }, here));
 }
+// a choice from a list applies at once; typing and dragging wait for a pause (schedule)
+function now() { clearTimeout(st.timer); st.timer = null; run(false); }
 
 // ---------- rendering ----------
 function renderOptions() {
@@ -214,17 +227,20 @@ function wire() {
     st.opts.columnTypes[c.key] = s.value;
     // the reader keeps one column of each kind: the old holder of this type is cleared
     for (const other of columns()) if (other.key !== c.key && other.type === s.value && s.value !== 'ignore') st.opts.columnTypes[other.key] = 'ignore';
-    schedule();
+    now();
   });
   $('mapOpts').addEventListener('change', e => {
     const s = e.target.closest('select[data-opt]'); if (!s || !st) return;
     st.opts[s.dataset.opt] = s.value;
     if (s.dataset.opt === 'sheet') { st.opts.headerRow = null; st.opts.columnTypes = {}; }
-    schedule();
+    now();
   });
-  $('mapUse').onclick = () => {
-    if (!st || !st.res || !st.res.rows.length) return;
-    clearTimeout(st.timer); run(false); // the latest choices, even inside the debounce
+  $('mapUse').onclick = async () => {
+    if (!st) return;
+    // the latest choices, even inside the debounce or while a reading is on its way
+    const s = st;
+    if (s.timer) { clearTimeout(s.timer); s.timer = null; await run(false); } else await s.pending;
+    if (st !== s || !st.res || !st.res.rows.length) return;
     const res = st.res, options = Object.assign(readerOptions(), { manual: true }), cb = st.cb;
     close();
     if (cb.onUse) cb.onUse(res, options);
