@@ -742,8 +742,11 @@
     });
     const regLines = new Set(regs.flatMap(r => r.lines));
     // statement details from outside the table
-    const metaText = M.lines.filter(l => !regLines.has(l)).map(l => l.text).join('\n');
-    const meta = T('H meta', () => MT.detectMeta(metaText, { tableLines: [...regLines].map(l => l.text) }));
+    const metaLines = M.lines.filter(l => !regLines.has(l));
+    const metaText = metaLines.map(l => l.text).join('\n');
+    // (each line's cells too: words printed apart, as a name next to the account number)
+    const cellLines = metaLines.map(l => (l.tokens || []).map(t => norm(t.text)).filter(Boolean));
+    const meta = T('H meta', () => MT.detectMeta(metaText, { tableLines: [...regLines].map(l => l.text), cellLines }));
     // a foreign currency: most of the table's amounts carry the same code or symbol ("USD 1,234.00")
     if (!meta.currency) {
       const am = [...regLines].flatMap(l => l.tokens.filter(t => t.k === 'amount' && t.num));

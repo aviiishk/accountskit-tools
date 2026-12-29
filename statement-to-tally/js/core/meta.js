@@ -32,7 +32,13 @@
   function detectMeta(text, opts = {}) {
     const meta = {};
     let m;
-    if ((m = text.replace(/\s+/g, ' ').match(PERIOD))) { const from = isoDate(m[1].trim()), to = isoDate(m[2].trim()); if (from && to && from <= to) meta.period = { from, to }; }
+    // (several statements in one file each print a period: the file covers from the first to the last)
+    for (const p of text.replace(/\s+/g, ' ').matchAll(new RegExp(PERIOD.source, 'gi'))) {
+      const from = isoDate(p[1].trim()), to = isoDate(p[2].trim());
+      if (!from || !to || from > to) continue;
+      if (!meta.period) meta.period = { from, to };
+      else { if (from < meta.period.from) meta.period.from = from; if (to > meta.period.to) meta.period.to = to; }
+    }
     // the account's currency when it is not the rupee ("Currency : USD", "Account Currency - EUR")
     if ((m = text.match(/\bcurrency\s*(?:code)?\s*[:\-]?\s*([A-Z]{3})\b/i)) && !/^INR$/i.test(m[1])) meta.currency = m[1].toUpperCase();
     if ((m = text.match(/IFSC(?:\s*Code)?\s*[:\-]?\s*([A-Z]{4}0[A-Z0-9]{6})/i))) { meta.ifsc = m[1].toUpperCase(); meta.bank = B.ifsc[meta.ifsc.slice(0, 4)] || ''; }
@@ -50,6 +56,21 @@
     if ((m = text.match(/^\s*(?:account |a\/c |customer )?name\s*:\s*:?\s*([^:\n]+?)\s*(?::|$)/im))) { meta.holder = norm(m[1]); return meta; }
     // "Transactions List - NAME (INR) - 1234…"
     if ((m = text.match(/^[^\n]*?-\s*([A-Za-z][A-Za-z .&]{2,60}?)\s*\((?:INR|Rs\.?)\)\s*-\s*[0-9X*x]{6,}/im))) { meta.holder = norm(m[1]); return meta; }
+    // "Account Number - 1234567890 | RAMESH | Branch (12)" with "KUMAR" alone on the next line: the cell right
+    // after a labelled account number is the holder, a lone name line under it the rest of the name
+    const NAME = /^(?:mr\.?|mrs\.?|ms\.?|m\/s\.?)?\s*[A-Za-z][A-Za-z .&]{1,40}$/;
+    const WORDS = /statement|account|bank|branch|savings|current|address|customer|date|period|transactions?\b|id\b|code|status|scheme|open|email|ifsc|micr/i;
+    const cl = opts.cellLines || [];
+    for (let i = 0; i < cl.length; i++) {
+      const c = cl[i];
+      const k = c.findIndex(x => /(?:A\/?c(?:count)?|Acct)\.?\s*(?:No|Number)\.?\s*[:\-]?\s*[0-9X*x]{6,20}$/i.test(x));
+      if (k < 0 || !c[k + 1] || !NAME.test(c[k + 1]) || WORDS.test(c[k + 1])) continue;
+      let name = c[k + 1];
+      const nx = cl[i + 1];
+      if (nx && nx.length === 1 && NAME.test(nx[0]) && !WORDS.test(nx[0]) && nx[0].split(' ').length <= 3) name += ' ' + nx[0];
+      meta.holder = norm(name);
+      return meta;
+    }
     const table = new Set((opts.tableLines || []).map(norm));
     const nameLine = first.find(l => !table.has(l) && /^(mr\.?|mrs\.?|ms\.?|m\/s\.?)?\s*[A-Za-z][A-Za-z .&]{2,40}$/.test(l) && !/statement|account|bank|branch|savings|current|address|customer|date|period|transactions?\b/i.test(l));
     if (nameLine) meta.holder = nameLine.replace(/^(name|a\/c name|account name|customer name)\s*[:\-]?\s*/i, '');

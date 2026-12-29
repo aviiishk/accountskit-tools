@@ -241,5 +241,39 @@ module.exports = async function run() {
     const r = S.read([page(lines)]);
     t.eq('balances with Cr/Dr: an overdraft crosses zero, the amounts take the balance\'s direction', r.rows.map(x => [x.debit, x.credit, x.balance]), [[300, 0, 700], [0, 120, 820], [900, 0, -80], [0, 50, -30]]);
   }
+
+  t.section('Stage G: several statements in one file');
+  {
+    // two statements of one account saved into one PDF, the later period first (Oct–Dec pages, then Apr–Sep)
+    const head = (from, to) => [
+      [[40, 'Account Number - 12345678901'], [250, 'RAMESH'], [330, 'NORTH BRANCH (12)']],
+      [[40, 'KUMAR']],
+      [[40, `Statement for the period from ${from} to ${to}`]],
+      [[40, 'Date'], [110, 'Narration'], [330, 'Debit'], [400, 'Credit'], [470, 'Balance']]];
+    const part = (start, months, moves) => {
+      let bal = start;
+      const lines = moves.map(([dr, cr], i) => { bal = N.round(bal - dr + cr); return [[40, `${String(5 + i * 3).padStart(2, '0')}-${months[i]}-2026`], [110, 'NEFT/ACME TRADERS'], ...(dr ? [[330, m(dr)]] : []), ...(cr ? [[400, m(cr)]] : []), [470, m(bal)]]; });
+      return { lines, end: bal };
+    };
+    const apr = part(5000, ['APR', 'MAY', 'JUN', 'SEP'], [[1000, 0], [0, 250], [400, 0], [0, 75]]);
+    const oct = part(apr.end, ['OCT', 'NOV', 'DEC'], [[300, 0], [0, 1200], [600, 0]]);
+    const r = S.read([page([...head('01/10/2026', '17/12/2026'), ...oct.lines]), page([...head('01/04/2026', '30/09/2026'), ...apr.lines])]);
+    t.eq('the parts are put in date order', r.rows.map(x => x.date.slice(5, 7)), ['04', '05', '06', '09', '10', '11', '12']);
+    t.ok('and every balance then matches', r.rows.every(x => x.ok) && r.opening === 5000 && r.closing === oct.end, `${r.rows.filter(x => x.ok).length} ok, opening ${r.opening}, closing ${r.closing}`);
+    t.ok('the reading says so', r.warnings.some(w => /2 statement parts/.test(w)) && !r.warnings.some(w => /newest-first|reverse/.test(w)), r.warnings.join(' | '));
+    t.eq('the period runs from the first part to the last', r.meta.period, { from: '2026-04-01', to: '2026-12-17' });
+    t.eq('the holder: the cell after the account number and the name line under it', r.meta.holder, 'RAMESH KUMAR');
+    // a gap between the parts (a month not saved) still orders them; the gap stays the one break
+    const late = part(apr.end + 999, ['OCT', 'NOV', 'DEC'], [[300, 0], [0, 1200], [600, 0]]);
+    const g = S.read([page([...head('01/10/2026', '17/12/2026'), ...late.lines]), page([...head('01/04/2026', '30/09/2026'), ...apr.lines])]);
+    t.eq('with a gap between the parts: still in date order', g.rows.map(x => x.date.slice(5, 7)), ['04', '05', '06', '09', '10', '11', '12']);
+    t.eq('and only the first row after the gap is flagged', g.rows.map(x => x.ok), [true, true, true, true, false, true, true]);
+  }
+  {
+    // one statement in date order with one wrong balance is not reordered
+    const rows = [['2026-04-02', 100, 0, 900], ['2026-04-05', 0, 50, 950], ['2026-04-07', 20, 0, 999], ['2026-04-09', 0, 10, 1009]].map(([date, debit, credit, balance]) => ({ date, narration: 'X', debit, credit, balance }));
+    const f = N.finalize(rows, 1000, null, {});
+    t.eq('a statement in date order with a wrong balance keeps its order', f.rows.map(x => x.date), ['2026-04-02', '2026-04-05', '2026-04-07', '2026-04-09']);
+  }
 };
 if (require.main === module) module.exports().then(() => t.done());

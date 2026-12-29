@@ -73,6 +73,42 @@
   }
   const swapList = list => list.map(r => (r.unsigned ? r : { ...r, debit: r.credit, credit: r.debit }));
 
+  // Dates that run one way only (all up or all down; equal dates allowed). +1, -1, 0 (both ways) or 2 (flat).
+  function direction(list) {
+    let up = false, down = false;
+    for (let i = 1; i < list.length; i++) {
+      if (!list[i].date || !list[i - 1].date) continue;
+      if (list[i].date > list[i - 1].date) up = true; else if (list[i].date < list[i - 1].date) down = true;
+    }
+    return up && down ? 0 : up ? 1 : down ? -1 : 2;
+  }
+  // Cut the rows where the balance chain breaks and the date jumps against the parts' own direction; when the
+  // parts, each in its own order, sorted by date give dates that run one way and no more balance breaks,
+  // that order is the statement's. Returns {rows, n} or null (nothing to change).
+  function sectionOrder(rows) {
+    if (rows.length < 4 || direction(rows) !== 0) return null;
+    const cuts = [0];
+    let prev = null;
+    rows.forEach((r, i) => {
+      if (r.balance == null) { if (prev != null) prev = round(prev - r.debit + r.credit); return; }
+      if (prev != null && !r.unsigned && Math.abs(round(prev - r.debit + r.credit) - r.balance) >= 0.01) cuts.push(i);
+      prev = r.balance;
+    });
+    if (cuts.length < 2) return null;
+    const secs = cuts.map((c, k) => rows.slice(c, cuts[k + 1] == null ? rows.length : cuts[k + 1]));
+    // every part runs one way, all the same way (a part of one date has no direction)
+    const dirs = secs.map(direction);
+    if (dirs.includes(0)) return null;
+    const dir = dirs.find(d => d === 1 || d === -1);
+    if (!dir || dirs.some(d => d !== 2 && d !== dir)) return null;
+    const key = s => s[0].date || '';
+    const sorted = secs.map((s, k) => [s, k]).sort((a, b) => (key(a[0]) < key(b[0]) ? -dir : key(a[0]) > key(b[0]) ? dir : a[1] - b[1]));
+    if (sorted.every(([, k], i) => k === i)) return null;
+    const out = [].concat(...sorted.map(([s]) => s));
+    if (direction(out) === 0 || fails(out) > fails(rows)) return null;
+    return { rows: out, n: secs.length };
+  }
+
   // Put rows in statement order, fix signs, derive the opening balance and run the balance check.
   // Tries (when rows fail): swapped debit/credit, reversed order, both; keeps whichever matches most rows.
   // opts.swap forces swapped debit/credit (from a bank profile or the mapping screen).
@@ -81,6 +117,10 @@
     const warnings = [];
     if (!rows.length) return { rows, opening, closing: null, meta, warnings: ['No transactions were found.'], score: { ok: 0, total: 0, value: 0, penalties: 0 } };
     if (opts.swap) rows.splice(0, rows.length, ...swapList(rows));
+    // Several statements in one file, out of date order (Oct–Dec pages before Apr–Sep pages): parts whose
+    // balances run on their own are put in date order when that makes the dates run one way.
+    const parts = sectionOrder(rows);
+    if (parts) { rows.splice(0, rows.length, ...parts.rows); warnings.push(`The file holds ${parts.n} statement parts out of date order; they were put in date order.`); }
     // Some banks list newest first: detect by dates going down.
     const first = rows[0].date, last = rows[rows.length - 1].date;
     if (first > last) { rows.reverse(); warnings.push('Statement was newest-first; rows were put in date order.'); }

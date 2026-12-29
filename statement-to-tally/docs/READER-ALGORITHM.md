@@ -359,6 +359,12 @@ line within 1.5 heights on the same page that has a balance and no amount. Betwe
 there must be exactly one amount, and `||b − b_prev| − |s|| < 0.01`. Evaluate in reading order and in reverse
 order (newest first), and keep the better.
 
+**Several statements in one file.** Two downloads saved into one PDF can come out of date order (Oct–Dec pages
+before Apr–Sep pages). When the dates run both ways, cut the rows where the balance chain breaks. If every part
+runs one way, and all parts run the same way, sort the parts by their first date. Keep that order when the
+dates then run one way and there are no more balance breaks than before. A gap between the parts (a month not
+saved) stays the one flagged row. A single statement in date order is never reordered.
+
 **Search.** Without hand-picked money roles, try every assignment of numeric columns to:
 
 - `balance` and (`debit`, `credit`), in both orders;
@@ -537,9 +543,11 @@ holder.
 - **Holder:** labelled (`Name :`, `Account Name :`, `Customer Name :`), cut at a following `:` field, or
   the name in such a title line. Failing those, the first name-looking line (an optional title, then only
   letters, spaces, `.` and `&`) that holds no statement words (`statement`, `account`, `bank`, `branch`,
-  `address`, `date`, …) and is not a line of the table.
+  `address`, `date`, …) and is not a line of the table. A name printed as its own cell right after a labelled
+  account number (`Account Number - 1234567890  RAMESH  North Branch (12)`) comes before that fallback. A lone
+  name of up to three words on the next line is the rest of it (`KUMAR`).
 - **Period:** `Statement period 01/04/2026 to 30/04/2026`, `From … To …`, `for the period … - …`, read day
-  first.
+  first. When the file holds several statements, the period runs from the earliest start to the latest end.
 
 ## I. Confidence, acceptance, profiles, Adjust reading
 
